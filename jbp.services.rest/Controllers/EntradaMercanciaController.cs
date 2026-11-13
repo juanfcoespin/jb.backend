@@ -32,7 +32,7 @@ namespace jbp.services.rest.Controllers
         [Route("api/EntradaMercancia/AjustePesaje")]
         public HttpResponseMessage EntradaMercanciaAjustePesaje(){
             try{
-                string resp = EntradaMercanciaBussiness.EntradaMercanciaAjustePesaje();
+                var resp = EntradaMercanciaBussiness.EntradaMercanciaAjustePesaje();
                 return Request.CreateResponse(HttpStatusCode.OK, new { 
                     message = "Se realizo el ajuste de las ordenes de fabricacion luego de pesaje",
                     resp});

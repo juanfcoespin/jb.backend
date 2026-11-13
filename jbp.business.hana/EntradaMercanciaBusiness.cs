@@ -211,15 +211,14 @@ namespace jbp.business.hana
             
         }
 
-        public static string EntradaMercanciaAjustePesaje(){
+        public static List<object> EntradaMercanciaAjustePesaje(){
             var bc = new BaseCore();
+            var resultado = new List<object>();
             string sql = "SELECT ORDEN_FAB FROM JB_PENDIENTE_AJUSTE WHERE AJUSTADO = FALSE";
             DataTable pendienteAjuste = bc.GetDataTableByQuery(sql, null);
 
             if (pendienteAjuste == null || pendienteAjuste.Rows.Count == 0)
-                return "No hay órdenes pendientes de ajuste.";
-
-            int totalProcesadas = 0, docNumEntrada = 0; 
+                return resultado;
 
             foreach (DataRow dr in pendienteAjuste.Rows){
                 int docNumOF = bc.GetInt(dr["ORDEN_FAB"]);
@@ -229,12 +228,14 @@ namespace jbp.business.hana
                 try{
                     DataTable tranferenciasDatos = TransferenciaStockBussiness.getTranferenciasDataTableByOF(docNumOF);
                     DocSapInsertadoMsg resp = realizarIngresosAjustePesaje(tranferenciasDatos, docNumOF);
-                    docNumEntrada = resp.DocNum;
 
                     if (resp != null){
                         string sqlUpdate = "UPDATE JB_PENDIENTE_AJUSTE SET AJUSTADO = TRUE, UPDATED_AT = CURRENT_TIMESTAMP, DOCNUM_ENTRADA = ? WHERE ORDEN_FAB = ?";
                         bc.Execute(sqlUpdate, new Dictionary<string, object> { { "@0", resp.DocNum } , { "@1", docNumOF } });
-                        totalProcesadas++;
+                        resultado.Add(new {
+                            docNumOF,
+                            docNumEntrada = resp.DocNum
+                        });
                     }
                 }
                 catch (Exception ex){
@@ -242,7 +243,7 @@ namespace jbp.business.hana
                 }
             }
 
-            return $"Proceso completado. Se procesaron {totalProcesadas} órdenes de fabricación. \nEntrada mercadería DocNum: {docNumEntrada}";
+            return resultado;
         }
 
         // realiza un unico ingreso de mercancia por ajuste agrupando todos los componentes pesados de la OF
