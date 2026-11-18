@@ -264,7 +264,8 @@ namespace jbp.business.hana
                         var linea = ajusteMsg.DocumentLines.FirstOrDefault(l => l.ItemCode == itemCode);
                         if (linea == null){
                             linea = new EntradaAjusteLineaMsg{
-                                ItemCode = itemCode
+                                ItemCode = itemCode,
+                                WarehouseCode= dr["DESTINO"].ToString()
                             };
                             ajusteMsg.DocumentLines.Add(linea);
                         }

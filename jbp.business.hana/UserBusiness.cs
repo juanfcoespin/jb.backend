@@ -11,6 +11,7 @@ using System.DirectoryServices;
 using TechTools.Core.Hana;
 using System.Data;
 using System.Threading;
+using System.Security.Cryptography;
 
 
 
@@ -83,6 +84,7 @@ namespace jbp.business.hana
                     //ms.Perfiles = GetPerfilesByUserName(me.User);
                     ms.ModulosAcceso = GetModulosAcceso(ms);
                     ms.IdVendor = GetIdVendorByUserName(me.User);
+                    ms.codigoImpresora = getCodigoImpresoraByUser(me.User);
                     LogLogin(ms, me.AppName);
                 }
             }
@@ -91,6 +93,210 @@ namespace jbp.business.hana
                 ms.Error = e.Message;
             }
             return ms;
+        }
+
+        public static string getCodigoImpresoraByUser(string username){
+            if (string.IsNullOrWhiteSpace(username))
+                return null;
+
+            string sql = "SELECT CODIGO FROM CODIGOS_IMPRESORAS WHERE UPPER(USERNAME) = UPPER(?)";
+            return new BaseCore().GetScalarByQuery(sql, new Dictionary<string, object> { { "@0", username.Trim() } });
+        }
+
+        public static object getAllCodigoImpresora(int pageIndex = 0, int pageSize = 10, string search = null){
+            if (pageIndex < 0) pageIndex = 0;
+            if (pageSize <= 0) pageSize = 10;
+            if (pageSize > 100) pageSize = 100;
+
+            int offset = pageIndex * pageSize;
+            var bc = new BaseCore();
+
+            string where = "";
+            var countParams = new Dictionary<string, object>();
+            var dataParams = new Dictionary<string, object>();
+
+            if (!string.IsNullOrWhiteSpace(search)){
+                where = " WHERE UPPER(USERNAME) LIKE UPPER(?) ";
+                string like = $"%{search.Trim()}%";
+                countParams.Add("@0", like);
+
+                dataParams.Add("@0", like);
+                dataParams.Add("@1", pageSize);
+                dataParams.Add("@2", offset);
+            }
+            else{
+                dataParams.Add("@0", pageSize);
+                dataParams.Add("@1", offset);
+            }
+
+            string sqlCount = $"SELECT COUNT(*) FROM CODIGOS_IMPRESORAS {where}";
+            int total = bc.GetIntScalarByQuery(sqlCount, countParams.Count > 0 ? countParams : null);
+
+            string sql = $@"SELECT CODIGO, USERNAME, TIPO_IMPRESORA
+                            FROM CODIGOS_IMPRESORAS
+                            {where}
+                            ORDER BY CODIGO ASC
+                            LIMIT ? OFFSET ?";
+            DataTable data = bc.GetDataTableByQuery(sql, dataParams);
+
+            return new{
+                total,
+                pageIndex,
+                pageSize,
+                data
+            };
+        }
+
+        public static int codigoImpresoraInsert(CodigoImpresoraMsg me){
+            if (me == null || string.IsNullOrWhiteSpace(me.Username))
+                throw new ArgumentException("El nombre de usuario es requerido.");
+
+            string username = me.Username.Trim();
+            var bc = new BaseCore();
+            try{
+                bc.BeginTransaction();
+
+                string sqlExiste = "SELECT COUNT(*) FROM CODIGOS_IMPRESORAS WHERE UPPER(USERNAME) = UPPER(?)";
+                int existe = bc.GetIntScalarTransaction(sqlExiste, new Dictionary<string, object> {
+                    { "@0", username }
+                });
+                if (existe > 0)
+                    throw new InvalidOperationException($"El usuario '{username}' ya tiene un código de impresora asignado.");
+
+                string sqlCodigosExistentes = "SELECT CODIGO FROM CODIGOS_IMPRESORAS WHERE CODIGO BETWEEN 1000 AND 9999";
+                DataTable dtExistentes = bc.GetDataTableTransaction(sqlCodigosExistentes, null);
+                var existentes = new HashSet<int>();
+                if (dtExistentes != null)
+                {
+                    foreach (DataRow row in dtExistentes.Rows)
+                    {
+                        if (row["CODIGO"] != DBNull.Value && int.TryParse(row["CODIGO"].ToString(), out int cod))
+                        {
+                            existentes.Add(cod);
+                        }
+                    }
+                }
+
+                int codigoGenerado = GenerarCodigoImpresoraUnico(existentes);
+
+                string sql = @"INSERT INTO CODIGOS_IMPRESORAS(CODIGO, USERNAME, TIPO_IMPRESORA)
+                               VALUES (?, ?, ?)";
+
+                bc.ExecuteQueryTransaction(sql, new Dictionary<string, object> {
+                    { "@0", codigoGenerado },
+                    { "@1", username },
+                    { "@2", (object)me.Impresora ?? DBNull.Value }
+                });
+
+                bc.Commit();
+                return codigoGenerado;
+            }
+            catch{
+                bc.Rollback();
+                throw;
+            }
+        }
+
+        private static int GenerarCodigoImpresoraUnico(HashSet<int> existentes)
+        {
+            const int minCodigo = 1000;
+            const int maxCodigoExclusive = 10000;
+            const int totalPosibles = maxCodigoExclusive - minCodigo;
+
+            if (existentes.Count >= totalPosibles)
+                throw new InvalidOperationException("No existen códigos de 4 dígitos disponibles.");
+
+            using (var rng = RandomNumberGenerator.Create())
+            {
+                if (existentes.Count < totalPosibles / 2)
+                {
+                    while (true)
+                    {
+                        int candidato = GenerarNumeroAleatorioSeguro(rng, minCodigo, maxCodigoExclusive);
+                        if (!existentes.Contains(candidato))
+                            return candidato;
+                    }
+                }
+
+                var disponibles = new List<int>(totalPosibles - existentes.Count);
+                for (int i = minCodigo; i < maxCodigoExclusive; i++)
+                {
+                    if (!existentes.Contains(i))
+                        disponibles.Add(i);
+                }
+
+                return disponibles[GenerarNumeroAleatorioSeguro(rng, 0, disponibles.Count)];
+            }
+        }
+
+        private static int GenerarNumeroAleatorioSeguro(RandomNumberGenerator rng, int minInclusive, int maxExclusive)
+        {
+            uint range = (uint)(maxExclusive - minInclusive);
+            uint limit = uint.MaxValue - (uint.MaxValue % range);
+            byte[] bytes = new byte[4];
+            uint value;
+            do
+            {
+                rng.GetBytes(bytes);
+                value = BitConverter.ToUInt32(bytes, 0);
+            } while (value >= limit);
+
+            return minInclusive + (int)(value % range);
+        }
+
+        public static void codigoImpresoraUpdate(CodigoImpresoraMsg me)
+        {
+            if (me == null || string.IsNullOrWhiteSpace(me.Username))
+                throw new ArgumentException("El nombre de usuario es requerido.");
+
+            string username = me.Username.Trim();
+            var bc = new BaseCore();
+            try
+            {
+                bc.BeginTransaction();
+
+                string sql = @"UPDATE CODIGOS_IMPRESORAS
+                               SET TIPO_IMPRESORA = ?
+                               WHERE UPPER(USERNAME) = UPPER(?)";
+                int rowsAffected = bc.ExecuteNonQueryTransaction(sql, new Dictionary<string, object> {
+                    { "@0", (object)me.Impresora ?? DBNull.Value },
+                    { "@1", username }
+                });
+                if (rowsAffected == 0)
+                    throw new KeyNotFoundException($"No existe un registro de impresora para el usuario '{username}'.");
+
+                bc.Commit();
+            }
+            catch
+            {
+                bc.Rollback();
+                throw;
+            }
+        }
+
+        public static void codigoImpresoraDelete(int codigo){
+            if (codigo <= 0)
+                throw new ArgumentException("El código es inválido.");
+
+            var bc = new BaseCore();
+            try
+            {
+                bc.BeginTransaction();
+
+                string sql = "DELETE FROM CODIGOS_IMPRESORAS WHERE CODIGO = ?";
+                int rowsAffected = bc.ExecuteNonQueryTransaction(sql, new Dictionary<string, object> {
+                    { "@0", codigo }
+                });
+                if (rowsAffected == 0)
+                    throw new KeyNotFoundException($"No existe un registro con el código '{codigo}'.");
+
+                bc.Commit();
+            }
+            catch
+            {
+                bc.Rollback();
+                throw;
+            }
         }
 
         private static void LogLogin(RespAuthMsg me, string AppName)
@@ -225,9 +431,7 @@ namespace jbp.business.hana
             }
             return true;
         }
-
-        public static object getUserAD(string userName)
-        {
+        public static object getUserAD(string userName) {
             var dict = new Dictionary<string, string>();
             try
             {
@@ -250,7 +454,7 @@ namespace jbp.business.hana
                 }
             }
             catch (Exception) { }
-
+            
             return dict;
         }
     }

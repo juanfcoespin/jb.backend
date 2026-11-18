@@ -622,6 +622,7 @@ namespace jbp.business.hana
                     WTR1.""BaseLine"", 
                     WTR1.""Dscription"", 
                     IBT1.""BatchNum"" AS ""Lote"",
+                    OWTQ.""ToWhsCode"" AS DESTINO,
                     COALESCE(IBT1.""Quantity"", WTR1.""Quantity"") AS ""Quantity"", 
                     WTR1.""U_jb_cant_fraccionada_pesaje"", 
                     WTR1.""U_jb_dif_tolerancia""

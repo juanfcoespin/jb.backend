@@ -42,6 +42,7 @@ namespace jbp.msg
         public List<string> GruposDirectorioActivo{ get; set; }
         public string Error { get; set; }
         public string correo { get; set; }
+        public string codigoImpresora { get; set; }
         public int IdUserSap { get; set; }
         public int IdVendor { get; set; }
         public string UserName { get; set; }
@@ -62,6 +63,11 @@ namespace jbp.msg
         public string DEPARTAMENTO;
         public string PLANTA;
         public string Ext;
+    }
+
+    public class CodigoImpresoraMsg{
+        public string Username { get; set; }
+        public string Impresora { get; set; }
     }
 
 }

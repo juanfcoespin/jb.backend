@@ -154,10 +154,7 @@ namespace jbp.core.sapDiApi
                 me.DocumentLines.ForEach(line => {
                     entrada.Lines.ItemCode = line.ItemCode;
                     double cantidadTotal = 0;
-                    if (!string.IsNullOrEmpty(line.WarehouseCode))
-                        entrada.Lines.WarehouseCode = line.WarehouseCode;
-                    else 
-                        entrada.Lines.WarehouseCode = "PROD1LIQ";
+                    entrada.Lines.WarehouseCode = line.WarehouseCode;
 
                     if (!string.IsNullOrEmpty(line.AccountCode))
                         entrada.Lines.AccountCode = line.AccountCode;
