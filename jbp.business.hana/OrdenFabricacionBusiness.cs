@@ -86,23 +86,7 @@ namespace jbp.business.hana
              sum(""CantidadPlanificada"") ""CantidadPlanificada"",
              sum(""Cantidad"") ""Cantidad"" --reservada del lote
             from 
-             ""JbVw_OFsConTSaPesaje""
-            where
-             ""DocNum""=?
-            " );
-            var parametros = new Dictionary<string, object> {
-                {"@0",docNum }
-            };
-            if (!string.IsNullOrEmpty(codInsumo))
-            {
-                sql += string.Format(@"
-                 and ""CodInsumo""=?
-                ");
-                parametros.Add("@1",codInsumo);
-            }
-            
-            sql = string.Format(@"
-            {0}
+             ""JbFn_OFsConTSaPesaje""(?, ?, ?)
             group by
              ""Id"",
              ""DocNum"",
@@ -118,7 +102,13 @@ namespace jbp.business.hana
              ""Observaciones"",
              ""IdST"",
              ""LoteInsumo""
-            ", sql);
+            ");
+
+            var parametros = new Dictionary<string, object> {
+                { "@0", docNum },
+                { "@1", "" },
+                { "@2", codInsumo ?? "" }
+            };
 
             var bc = new BaseCore();
             var dt = bc.GetDataTableByQuery(sql, parametros);

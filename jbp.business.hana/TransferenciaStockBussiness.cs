@@ -447,21 +447,24 @@ namespace jbp.business.hana
                 
                 // Si la cantidad pesada en la balanza para un lote es mayor a la requerida para ESE lote en la OF
                 // colocar la cantidad requerida del lote (porq las balanzas pueden mandar un valor + o - por tolerancia)
+               if (me.Lineas == null || me.Lineas.Count == 0)
+                    throw new Exception($"No se han enviado componentes a transferir para la OF {me.DocNumOF}.");
+
                 me.Lineas.ForEach(line =>{
-                    //TODO: aqui si compOFMsg devuelve nulo no deberia continuar, en el codigo actual si avanza
                     var compOFMsg = OrdenFabricacionBusiness.GetComponentesAPesarOfByDocNum(me.DocNumOF, line.CodArticulo);
-                    
-                    if (compOFMsg != null && compOFMsg.Componentes.Count > 0){
-                        var compOF = compOFMsg.Componentes[0];
-                        foreach (var lote in line.Lotes){
-                            lote.U_jb_cant_fraccionada_pesaje = (double)lote.Cantidad;      //catidad pesada en la balanza
-                            var loteOF = compOF.CantidadesPorLote.FirstOrDefault(l => l.Lote == lote.Lote);
-                            if (loteOF != null){
-                                if (lote.Cantidad > (double)loteOF.Cantidad){
-                                    lote.U_jb_dif_tolerancia = Math.Round((double)lote.Cantidad - (double)loteOF.Cantidad, 6); //diferencia entre lo pesado y lo requerido por el lote en la OF
-                                    lote.Cantidad = (double)loteOF.Cantidad;                      //cantidad a enviar segun la OF
-                                }
-                            }
+                    if (compOFMsg == null || compOFMsg.Componentes == null || compOFMsg.Componentes.Count == 0)
+                        throw new Exception($"El componente {line.CodArticulo} de la OF {me.DocNumOF} no se encuentra pendiente o disponible en la ubicación de pesaje para ser transferido.");
+
+                    var compOF = compOFMsg.Componentes[0];
+                    foreach (var lote in line.Lotes){
+                        lote.U_jb_cant_fraccionada_pesaje = (double)lote.Cantidad;      //catidad pesada en la balanza
+                        var loteOF = compOF.CantidadesPorLote.FirstOrDefault(l => l.Lote == lote.Lote);
+                        if (loteOF == null)
+                            throw new Exception($"El lote {lote.Lote} del componente {line.CodArticulo} no se encuentra reservado o disponible en pesaje para la OF {me.DocNumOF}.");
+
+                        if (lote.Cantidad > (double)loteOF.Cantidad){
+                            lote.U_jb_dif_tolerancia = Math.Round((double)lote.Cantidad - (double)loteOF.Cantidad, 6); //diferencia entre lo pesado y lo requerido por el lote en la OF
+                            lote.Cantidad = (double)loteOF.Cantidad;                      //cantidad a enviar segun la OF
                         }
                     }
                 });
@@ -809,9 +812,7 @@ namespace jbp.business.hana
                  ""IdST"",
                  ""LineNumST""
                 from 
-                 ""JbVw_OFsConTSaPesaje""
-                where
-                 ""DocNum""=?
+                 ""JbFn_OFsConTSaPesaje""(?)
             ");
             var bc = new BaseCore();
             var dt = bc.GetDataTableByQuery(sql, new Dictionary<string, object> {
