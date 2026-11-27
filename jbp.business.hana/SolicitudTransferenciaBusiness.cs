@@ -297,40 +297,25 @@ namespace jbp.business.hana
             return ms;
         }
 
-        private static bool SeRequirePickingDelComponente(ST_ComponentesMsg componente, int idST)
-        {
-            //si solo tiene la ubicación de pesaje
-            var tieneUbicacionPesaje = false;
-            var tieneMasUbicaciones = false;
-            componente.Ubicaciones.ForEach(u =>
-            {
-                if (u.Ubicacion.ToLower().Contains("psj"))
-                    tieneUbicacionPesaje = true;
-            });
-            if (tieneUbicacionPesaje)
-                return false;
+        private static bool SeRequirePickingDelComponente(ST_ComponentesMsg componente, int idST){
+            if (componente == null) return true;
 
-            // Verificar si el componente (lote) ya está en pesaje en alguna OF de la misma campaña
-            var sql = @"
-                SELECT count(1)
-                FROM JB_LOTES_PESAJE P
-                JOIN JB_ORDENES_FAB_CAMP C ON P.DOC_NUM_OF = C.NRO_OF
-                WHERE P.COD_ARTICULO = ? AND P.LOTE = ?
-                  AND C.ID_CAMPANIA = (
-                      SELECT top 1 ID_CAMPANIA
-                      FROM JB_ORDENES_FAB_CAMP
-                      WHERE ID_ST = ?
-                  )";
-            var count = new BaseCore().GetIntScalarByQuery(sql, new Dictionary<string, object> {
-                {"@0", componente.CodArticulo},
-                {"@1", componente.Lote},
-                {"@2", idST}
-            });
+            // Cantidad actual del lote en ubicaciones de pesaje (PSJ) - suma todo los lotes del componente para asegurarse de q haya suficiente
+            var cantidadEnPesaje = componente.Ubicaciones?
+                .Where(u => !string.IsNullOrEmpty(u.Ubicacion) && u.Ubicacion.ToLower().Contains("psj"))
+                .Sum(u => u.Cantidad) ?? 0m;
 
-            if (count > 0)
-                return false;
+            // Cantidad que requiere la OF para este lote
+            var cantidadRequerida = componente.CantidadReservada > 0
+                ? componente.CantidadReservada
+                : componente.Cantidad;
 
-            return true;
+            // Si en pesaje no alcanza para cubrir lo que requiere la OF, sí requiere picking
+            if (cantidadEnPesaje < cantidadRequerida)
+                return true;
+
+            // Ya existe cantidad suficiente en pesaje para cubrir lo requerido por la OF
+            return false;
         }
 
         private static List<UbicacionLoteMsg> GetUbicacionesPorLote(int idLote, string bodegaOrigen)
