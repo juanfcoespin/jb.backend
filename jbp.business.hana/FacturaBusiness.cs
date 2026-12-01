@@ -230,15 +230,19 @@ namespace jbp.business.hana
         {
             var ms = new List<ValorPagadoMsg>();
             var sql = string.Format(@"
-                select 
-                 ""DocNum"",
-                 to_char(""Fecha"",'yyyy-mm-dd') ""Fecha"",
-                 ""Total""
-                from
-                 ""JbpVw_PagosBorrador"" t0 inner join
-                 ""JbpVw_PagosBorradorLinea"" t1 on t1.""IdPago""=t0.""Id""
-                where 
-                 t1.""IdFactura"" = ?
+                SELECT
+                    t0.""DocNum"",
+                    TO_CHAR(t0.""TaxDate"", 'yyyy-mm-dd') AS ""Fecha"",
+                    t1.""SumApplied"" AS ""Total""
+                FROM ""OPDF"" t0
+                INNER JOIN PDF2 t1
+                    ON t1.""DocNum"" = t0.""DocEntry""
+                WHERE t0.""ObjType"" = '24'
+                AND t0.""Canceled"" = 'N'
+                AND t0.""CardCode"" IS NOT NULL
+                AND t0.""DocTotal"" <> 0
+                AND t1.""InvType"" = 13
+                AND t1.""DocEntry"" = ?
             ");
             var bc = new BaseCore();
             var dt = bc.GetDataTableByQuery(sql,new Dictionary<string, object> { { "@0", idFactura } });
