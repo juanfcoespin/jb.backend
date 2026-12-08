@@ -33,9 +33,18 @@ namespace jbp.services.rest.Controllers
         }
         [HttpGet]
         [Route("api/of/getOfLiberadasPesaje/{codArticuloAFabricar}/{codInsumo}")]
-        public List<OrdenFabricacionLiberadaPesajeMsg> GetOfLiberadasPesaje(string codArticuloAFabricar, string codInsumo)
-        {
-            return OrdenFabricacionBusiness.GetOfLiberadasPesaje(codArticuloAFabricar, codInsumo);
+        public HttpResponseMessage GetOfLiberadasPesaje(string codArticuloAFabricar,  string codInsumo){
+            try{
+                if (!string.IsNullOrEmpty(codInsumo) && codInsumo.Trim().StartsWith("JB", StringComparison.OrdinalIgnoreCase))
+                    throw new Exception("Está ingresando el lote, ingrese el código del insumo");
+                return Request.CreateResponse(HttpStatusCode.OK, OrdenFabricacionBusiness.GetOfLiberadasPesaje(codArticuloAFabricar, codInsumo));
+            }   
+            catch (Exception error){
+                return Request.CreateResponse(HttpStatusCode.InternalServerError, new{
+                    message = "Ocurrio un problema al obtener GetOfLiberadasPesaje",
+                    error = error.Message
+                });
+            }
         }
 
         [HttpGet]

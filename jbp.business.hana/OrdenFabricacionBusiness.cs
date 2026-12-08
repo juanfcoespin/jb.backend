@@ -12,46 +12,27 @@ namespace jbp.business.hana
 {
     public class OrdenFabricacionBusiness
     {
-        public static List<OrdenFabricacionLiberadaPesajeMsg> GetOfLiberadasPesaje(string codArticuloAFabricar = null, string codInsumo = null)
-        {
+        public static List<OrdenFabricacionLiberadaPesajeMsg> GetOfLiberadasPesaje(string codArticuloAFabricar = null, string codInsumo = null){
             var ms = new List<OrdenFabricacionLiberadaPesajeMsg>();
             var sql = @"
-                select 
-                 distinct
-                 ""DocNum"",
-                 ""CodArticulo"",
-                 ""Articulo"",
-                 ""Lote""
-                from  
-                 ""JbVw_OFsConTSaPesaje""
+                select distinct
+                    ""DocNum"",
+                    ""CodArticulo"",
+                    ""Articulo"",
+                    ""Lote""
+                from
+                    ""JbFn_OFsConTSaPesaje""(?, ?, ?)
+                order by
+                    ""Lote"", ""DocNum""
             ";
-            var hayParametros = false;
-            var parametros = new Dictionary<string, object> { };
-            if (!string.IsNullOrEmpty(codArticuloAFabricar))
-            {
-                hayParametros = true;
-                sql += string.Format(@"
-                 where ""CodArticulo""=?
-                ");
-                parametros.Add("@0", codArticuloAFabricar);
-            }
-            if (!string.IsNullOrEmpty(codArticuloAFabricar) && !string.IsNullOrEmpty(codInsumo))
-            {
-                hayParametros = true;
-                sql += string.Format(@"
-                 and ""CodInsumo""=?
-                ");
-                parametros.Add("@1", codInsumo);
-            }
             //lote del producto a fabricarse (para que se respete el orden de resarva de los lotes de los componentes)
-            sql += @"
-                order by 
-                 ""Lote"",""DocNum"" 
-            ";
-            
+            var parametros = new Dictionary<string, object> {
+                { "@0", 0 },    //0 cuando no es necesario pasar el parametro
+                { "@1", codArticuloAFabricar ?? "" },
+                { "@2", (!string.IsNullOrEmpty(codArticuloAFabricar) && !string.IsNullOrEmpty(codInsumo)) ? codInsumo : "" }
+            };
+
             var bc = new BaseCore();
-            if (!hayParametros)
-                parametros = null;
             var dt = bc.GetDataTableByQuery(sql, parametros);
             foreach (DataRow dr in dt.Rows) {
                 ms.Add(new OrdenFabricacionLiberadaPesajeMsg() { 

@@ -16,6 +16,8 @@ namespace jbp.msg.sap
         public string Lote { get; set; }
         public string CodArticulo { get; set; }
         public int DocNumOf { get; set; }
+        public double DifTolerancia { get; set; }
+        public double CantFraccionada { get; set; }
     }
     public class TsFromPickingME
     {
@@ -108,6 +110,8 @@ namespace jbp.msg.sap
                         obj.UbicacionHasta=c.BodegaDestino;
                         obj.Lote = l.Lote;
                         obj.CodArticulo = c.CodArticulo;
+                        obj.DifTolerancia = u.U_jb_dif_tolerancia;
+                        obj.CantFraccionada = u.U_jb_cant_fraccionada_pesaje;
                         ms.Add(obj);
                     });
                 });

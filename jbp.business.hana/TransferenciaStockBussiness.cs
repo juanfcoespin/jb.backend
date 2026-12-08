@@ -157,7 +157,7 @@ namespace jbp.business.hana
             SetCabeceraLogLotesPesaje(loteConUbicacion.Lote, loteConUbicacion.CodArticulo, me.Id, cant, me.NumOF);
             var movimientos = TransferenciaStockMsg.Map(loteConUbicacion, me.NumOF);
             movimientos.ForEach(m => {
-                SetLogMovimientoPesaje(m);
+                SetLogMovimientoPesaje(m, "Picking");
             });
         }
         private static void SetCabeceraLogLotesPesaje(string lote, string codArticulo, int idSt, double cantAbiertaInsumo, int docNumOf) {
@@ -174,7 +174,7 @@ namespace jbp.business.hana
             });
         }
 
-        private static void SetLogMovimientoPesaje(MovimientoPesajeMsg me) {
+        private static void SetLogMovimientoPesaje(MovimientoPesajeMsg me, string TIPO_TRANSFERENCIA = null) {
             
             me.IdLotePesaje = GetIdLotePesaje(me.Lote, me.CodArticulo, me.DocNumOf);
             //cuando se trata de una of en la que no se hizo el picking del componente porque 
@@ -188,16 +188,19 @@ namespace jbp.business.hana
                 me.IdLotePesaje = bc.GetInt(strIdLotePsj);
 
             }
-            var sql = string.Format(@"
-                insert into JB_MOVIMIENTOS_LOTE_PESAJE(ID_LOTE_PESAJE, DOC_NUM_TS, CANTIDAD, UBICACION_DESDE, UBICACION_HASTA)
-                values(?, ?, ?, ?, ?)
-            ");
+            var sql = @"
+                insert into JB_MOVIMIENTOS_LOTE_PESAJE(ID_LOTE_PESAJE, DOC_NUM_TS, CANTIDAD, UBICACION_DESDE, UBICACION_HASTA, TIPO_TRANSFERENCIA, DIF_TOLERANCIA, CANT_FRACCIONADA)
+                values(?, ?, ?, ?, ?, ?, ?, ?)
+            ";
             new BaseCore().Execute(sql, new Dictionary<string, object> {
                 {"@0", me.IdLotePesaje },
-                {"@1",me.DocNumTs },
-                {"@2",me.Cantidad.ToString().Replace(',','.') },
-                {"@3",me.UbicacionDesde },
-                {"@4",me.UbicacionHasta }
+                {"@1", me.DocNumTs },
+                {"@2", me.Cantidad.ToString().Replace(',','.') },
+                {"@3", me.UbicacionDesde },
+                {"@4", me.UbicacionHasta },
+                {"@5", (object)TIPO_TRANSFERENCIA ?? DBNull.Value },
+                {"@6", Math.Round(me.DifTolerancia, 6).ToString("0.######", System.Globalization.CultureInfo.InvariantCulture) },
+                {"@7", Math.Round(me.CantFraccionada, 6).ToString("0.######", System.Globalization.CultureInfo.InvariantCulture) }
             });
         }
         public class IdStYCant
@@ -447,7 +450,7 @@ namespace jbp.business.hana
                 
                 // Si la cantidad pesada en la balanza para un lote es mayor a la requerida para ESE lote en la OF
                 // colocar la cantidad requerida del lote (porq las balanzas pueden mandar un valor + o - por tolerancia)
-               if (me.Lineas == null || me.Lineas.Count == 0)
+                if (me.Lineas == null || me.Lineas.Count == 0)
                     throw new Exception($"No se han enviado componentes a transferir para la OF {me.DocNumOF}.");
 
                 me.Lineas.ForEach(line =>{
@@ -477,12 +480,13 @@ namespace jbp.business.hana
                 if (string.IsNullOrEmpty(ms.Error))
                 {
                     ms.DocNum = GetDocNumBYId(ms.Id);
-                    CheckAllInsumosPesados(me.DocNumOF); //verifica si todos los componentes fueron pesados
                     var movimientos = TransferenciaStockMsg.Map(newMe, me.DocNumOF, ms.DocNum);
                     movimientos.ForEach(m => {
-                        SetLogMovimientoPesaje(m);
+                        SetLogMovimientoPesaje(m, "Fraccionamiento");
                     });
+                    realizarAjuste(me, ubicacionPesaje, ms.DocNum);
                     FinalizarLogPesaje(me);
+                    CheckAllInsumosPesados(me.DocNumOF); //verifica si todos los componentes fueron pesados
                 }
                 else
                 {
@@ -499,6 +503,136 @@ namespace jbp.business.hana
                 Monitor.Exit(control);
             }
             return ms;
+        }
+
+        // Desde la balanza física llega 1 artículo por transferencia (el recorrido soporta 1 o más líneas/lotes).
+        // Transfiere a PROD el excedente por tolerancia (U_jb_dif_tolerancia), ingresando primero a pesaje solo el faltante si es necesario.
+        public static void realizarAjuste(TsBalanzasMsg me, string ubicacionPesaje, int docNumTs){
+            var sql = @"
+            SELECT
+                T0.""WhsCode""                                        AS ""CodBodega"",
+                T1.""Id""                                             AS ""IdUbicacion"",
+                T0.""OnHandQty""                                      AS ""Cantidad"",
+                IFNULL(Q.""Quantity"" - IFNULL(Q.""CommitQty"", 0), 0)  AS ""CantidadLibre""
+            FROM ""OBBQ"" T0
+            INNER JOIN ""JbpVw_Ubicaciones"" T1
+                ON T1.""Id"" = T0.""BinAbs""
+            INNER JOIN ""JbpVw_Lotes"" T2
+                ON T2.""Id"" = T0.""SnBMDAbs""
+            INNER JOIN ""OBTN"" N
+                ON N.""AbsEntry"" = T0.""SnBMDAbs""
+            INNER JOIN ""OBTQ"" Q
+                ON Q.""ItemCode"" = T0.""ItemCode""
+            AND Q.""WhsCode"" = T0.""WhsCode""
+            AND Q.""SysNumber"" = N.""SysNumber""
+            WHERE
+                T2.""Lote"" = ?
+                AND T0.""ItemCode"" = ?
+                AND T1.""Ubicacion"" = ?
+            ";
+
+            var bc = new BaseCore();
+            me.Lineas.ForEach(linea =>{
+                linea.Lotes.ForEach(lote =>{
+                    try{
+                        var difTolerancia = Math.Round(lote.U_jb_dif_tolerancia, 6);
+                        // Si no hubo excedente de tolerancia, no hay nada que ajustar ni transferir en SAP
+                        if (difTolerancia <= 0)
+                            return;
+
+                        // Consultar stock físico en pesaje y disponible sin asignar en bodega para este lote
+                        var dt = bc.GetDataTableByQuery(sql, new Dictionary<string, object> {
+                            { "@0", lote.Lote },
+                            { "@1", linea.CodArticulo },
+                            { "@2", ubicacionPesaje }
+                        });
+
+                        var hayRegistro = dt != null && dt.Rows.Count > 0;
+                        // envia desde la bodega, aqui a futuro puede enviar desde MAT1 O MAT2
+                        var codBodegaDesde = hayRegistro ? dt.Rows[0]["CodBodega"].ToString() : me.CodBodegaDesde;
+                        var idUbicacionPesaje = hayRegistro ? bc.GetInt(dt.Rows[0]["IdUbicacion"]) : BodegaBusiness.GetIdUbicacionByName(ubicacionPesaje);
+                        var cantidadEnPesaje = hayRegistro ? bc.GetDouble(dt.Rows[0]["Cantidad"]) : 0;
+                        var cantidadLibre = hayRegistro ? bc.GetDouble(dt.Rows[0]["CantidadLibre"]) : 0;
+
+                        // Tope real que ya se puede transferir desde pesaje sin error 10001152 ni sacar de perchas
+                        var disponibleTransferible = Math.Max(0, Math.Min(cantidadEnPesaje, cantidadLibre));
+                        // Faltante exacto a ingresar en pesaje para completar difTolerancia
+                        var cantidadEntrada = Math.Round(difTolerancia - disponibleTransferible, 6);
+
+                        // Paso 1: Si el disponible en pesaje no cubre difTolerancia, hacer Entrada de Mercancías (OIGN) en ubicacionPesaje solo por el faltante
+                        if (cantidadEntrada > 0){
+                            var entradaMsg = new EntradaAjustePesajeMsg{
+                                Comments = docNumTs.ToString(),
+                                DocumentLines = new List<EntradaAjusteLineaMsg>{
+                                    new EntradaAjusteLineaMsg{
+                                        ItemCode = linea.CodArticulo,
+                                        WarehouseCode = codBodegaDesde,
+                                        BinAbsEntry = idUbicacionPesaje,
+                                        BatchNumbers = new List<EntradaAjusteLoteMsg>{
+                                            new EntradaAjusteLoteMsg{
+                                                BatchNumber = lote.Lote,
+                                                Quantity = cantidadEntrada
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+
+                            var respEntrada = EntradaMercanciaBussiness.IngresoPorAjustePesaje(entradaMsg, me.DocNumOF);
+                            if (respEntrada == null || !string.IsNullOrEmpty(respEntrada.Error)){
+                                LogErrorCorreo(me.DocNumOF, $"Error en entrada de mercancía para ajuste del lote {lote.Lote} ({linea.CodArticulo}): {respEntrada?.Error}", "API - Transferencia Stock Balanzas");
+                                return;
+                            }
+
+                            // Temporal: log de EM de ajuste creada en ubicacionPesaje
+                            LogErrorCorreo(me.DocNumOF, $"Entrada ajuste tolerancia OF {me.DocNumOF} OK - EM DocNum: {respEntrada.DocNum}, Id: {respEntrada.Id}, Articulo: {linea.CodArticulo}, Lote: {lote.Lote}, Cant: {cantidadEntrada}, DisponiblePrevio: {disponibleTransferible}, Destino: {ubicacionPesaje}", "API - Transferencia Stock Balanzas");
+                        }
+
+                        // Paso 2: Transferir el total difTolerancia (disponible previo + entrada si hubo) desde ubicacionPesaje hacia PROD (sin ubicación destino)
+                        var tsAjuste = new TsBodegaMsg{
+                            Responsable = $"Ajuste tolerancia pesaje OF {me.DocNumOF}",
+                            CodArticulo = linea.CodArticulo,
+                            Lote = lote.Lote,
+                            JournalMemo = docNumTs > 0 ? docNumTs.ToString() : null, // DocNum de la TS de fraccionamiento padre
+                            movimientos = new List<MovimientoTsMsg>{
+                                new MovimientoTsMsg{
+                                    Cantidad = difTolerancia,
+                                    CodBodegaDesde = codBodegaDesde,
+                                    UbicacionDesde = ubicacionPesaje,
+                                    CodBodegaHasta = me.CodBodegaHasta,
+                                    UbicacionHasta = null
+                                }
+                            }
+                        };
+
+                        var respAjuste = TransferToUbicaciones(tsAjuste);
+                        if (respAjuste != null && !string.IsNullOrEmpty(respAjuste.Error))
+                            LogErrorCorreo(me.DocNumOF, $"Error al transferir ajuste de tolerancia del lote {lote.Lote} ({linea.CodArticulo}): {respAjuste.Error}", "API - Transferencia Stock Balanzas");
+                        else
+                        {
+                            if (respAjuste != null && respAjuste.DocNum > 0)
+                            {
+                                SetLogMovimientoPesaje(new MovimientoPesajeMsg
+                                {
+                                    DocNumTs = respAjuste.DocNum,
+                                    DocNumOf = me.DocNumOF,
+                                    Cantidad = difTolerancia,
+                                    CantFraccionada = difTolerancia,      
+                                    UbicacionDesde = ubicacionPesaje,
+                                    UbicacionHasta = me.CodBodegaHasta,
+                                    Lote = lote.Lote,
+                                    CodArticulo = linea.CodArticulo
+                                }, "Ajuste");
+                            }
+                            // Temporal: log de TS de ajuste creada
+                            LogErrorCorreo(me.DocNumOF, $"Ajuste tolerancia OF {me.DocNumOF} transferido OK - TS DocNum: {respAjuste?.DocNum}, Id: {respAjuste?.Id}, Articulo: {linea.CodArticulo}, Lote: {lote.Lote}, Cant: {difTolerancia}, Origen: {ubicacionPesaje}, Destino: {me.CodBodegaHasta}", "API - Transferencia Stock Balanzas");
+                        }
+                    }
+                    catch (Exception ex){
+                        LogErrorCorreo(me.DocNumOF, $"Excepción al transferir ajuste de tolerancia del lote {lote.Lote} ({linea.CodArticulo}): {ex.Message}", "API - Transferencia Stock Balanzas");
+                    }
+                });
+            });
         }
 
         private static string GetUbicacionPesajeFromIpBalanza(string ipBalanza)
@@ -552,7 +686,7 @@ namespace jbp.business.hana
                 where
                  t2.""TipoInsumo""='Artículo'
                  and lower(t2.""Insumo"") not like '%agua%' -- el agua no se fracciona
-                 and t0.""CantidadPesada"" < t0.""CantidadPlanificada""
+                 and t0.""CantidadPesada"" < t0.""CantidadPlanificada""     -- si aun no se ha fraccionado el valor es 0 o < CantidadPlanificada
                  and lower(t2.""UnidadMedida"") in ('kg', 'g', 'l')
                  and t1.""DocNum""=?
             ");
@@ -574,7 +708,6 @@ namespace jbp.business.hana
                         string error = null;
 
                         DataTable tranferenciasDatos = getTranferenciasDataTableByOF(docNumOF);
-                        guardarOFPendienteAjuste(docNumOF);
                         var transferenciasHTML = armarHtmlTransferencias(tranferenciasDatos);
                         var ambiente = BaseCore.GetBddName();
 
@@ -618,42 +751,46 @@ namespace jbp.business.hana
         public static DataTable getTranferenciasDataTableByOF(int docNumOF){
             try{
                 var bc = new BaseCore();
-                var sql = string.Format(@"SELECT
-                    WTR1.""BaseRef"", 
-                    WTR1.""BaseEntry"", 
-                    WTR1.""ItemCode"", 
-                    WTR1.""BaseLine"", 
-                    WTR1.""Dscription"", 
-                    IBT1.""BatchNum"" AS ""Lote"",
+                var sql = @"
+                SELECT
+                    WTR1.""DocEntry"",
+                    WTR1.""LineNum"",
+                    WTR1.""BaseRef"",
+                    WTR1.""BaseEntry"",
+                    WTR1.""ItemCode"",
+                    WTR1.""BaseLine"",
+                    WTR1.""Dscription"",
+                    LP.""LOTE"" AS ""Lote"",
                     OWTQ.""ToWhsCode"" AS DESTINO,
-                    COALESCE(IBT1.""Quantity"", WTR1.""Quantity"") AS ""Quantity"", 
-                    WTR1.""U_jb_cant_fraccionada_pesaje"", 
+                    MLP.""CANTIDAD"" AS ""Quantity"",
+                    WTR1.""U_jb_cant_fraccionada_pesaje"",
                     WTR1.""U_jb_dif_tolerancia""
-                FROM WTR1
-                INNER JOIN OWTQ ON WTR1.""BaseRef"" = TO_VARCHAR(OWTQ.""DocNum"") 
-                LEFT JOIN IBT1 ON IBT1.""BaseEntry"" = WTR1.""DocEntry"" 
-                              AND IBT1.""BaseLinNum"" = WTR1.""LineNum"" 
-                              AND IBT1.""BaseType"" = 67
-                              AND IBT1.""Direction"" = 0
-                WHERE OWTQ.""JrnlMemo"" = ?");
+                FROM ""JB_LOTES_PESAJE"" LP
+                INNER JOIN ""JB_MOVIMIENTOS_LOTE_PESAJE"" MLP
+                    ON MLP.""ID_LOTE_PESAJE"" = LP.""ID""
+                INNER JOIN ""OWTR"" OWTR
+                    ON OWTR.""DocNum"" = MLP.""DOC_NUM_TS""
+                INNER JOIN ""WTR1"" WTR1
+                    ON WTR1.""DocEntry"" = OWTR.""DocEntry""
+                    AND WTR1.""ItemCode"" = LP.""COD_ARTICULO""
+                    AND WTR1.""BaseEntry"" = LP.""ID_ST""
+                    AND WTR1.""BaseType"" = 1250000001
+                INNER JOIN ""OWTQ"" OWTQ
+                    ON OWTQ.""DocEntry"" = WTR1.""BaseEntry""
+                WHERE LP.""DOC_NUM_OF"" = ?
+                ORDER BY
+                    WTR1.""BaseRef"",
+                    WTR1.""BaseLine"",
+                    WTR1.""DocEntry"",
+                    WTR1.""LineNum"",
+                    LP.""LOTE""";
 
                 return bc.GetDataTableByQuery(sql, new Dictionary<string, object> {
-                    { "@0", docNumOF.ToString() }
+                    { "@0", docNumOF }
                 });
             }
             catch (Exception ex){
                 LogErrorCorreo(docNumOF, "Error al consultar transferencias en base de datos: " + ex.Message, "API - Transferencia Stock Balanzas");
-                throw;
-            }
-        }
-
-        public static void guardarOFPendienteAjuste(int docNumOF){
-            try{
-                string sql = "INSERT INTO JB_PENDIENTE_AJUSTE(ORDEN_FAB) VALUES(?)";
-                new BaseCore().Execute(sql, new Dictionary<string, object> {{"@0", docNumOF }});
-            }
-            catch (Exception ex){
-                LogErrorCorreo(docNumOF, "Error al guardar OF pendiente de ajuste: " + ex.Message, "API - Transferencia Stock Balanzas");
                 throw;
             }
         }
@@ -690,8 +827,20 @@ namespace jbp.business.hana
                 </thead>
                 <tbody>");
 
-            var rowIndex = 0;
-            foreach (DataRow dr in dt.Rows){
+            Func<DataRow, string> getGroupKey = row =>
+            {
+                if (dt.Columns.Contains("DocEntry") && dt.Columns.Contains("LineNum"))
+                    return $"{row["DocEntry"]}|{row["LineNum"]}";
+
+                return $"{row["BaseRef"]}|{row["BaseLine"]}|{row["ItemCode"]}";
+            };
+
+            var groupIndex = 0;
+            string prevGroupKey = null;
+
+            for (int i = 0; i < dt.Rows.Count; i++)
+            {
+                DataRow dr = dt.Rows[i];
                 var baseRef = dr["BaseRef"] != null ? dr["BaseRef"].ToString() : "";
                 var baseLine = dr["BaseLine"] != null ? dr["BaseLine"].ToString() : "";
                 var itemCode = dr["ItemCode"] != null ? dr["ItemCode"].ToString() : "";
@@ -701,7 +850,32 @@ namespace jbp.business.hana
                 var cantFraccionada = bc.GetDouble(dr["U_jb_cant_fraccionada_pesaje"]);
                 var difTolerancia = bc.GetDouble(dr["U_jb_dif_tolerancia"]);
 
-                var bgColor = rowIndex % 2 == 0 ? "#ffffff" : "#f9f9f9";
+                var groupKey = getGroupKey(dr);
+                var isGroupStart = i == 0 || groupKey != prevGroupKey;
+                if (isGroupStart && i > 0)
+                    groupIndex++;
+                prevGroupKey = groupKey;
+
+                var bgColor = groupIndex % 2 == 0 ? "#ffffff" : "#f9f9f9";
+
+                var mergedCellsHtml = string.Empty;
+                if (isGroupStart)
+                {
+                    int span = 1;
+                    while (i + span < dt.Rows.Count && getGroupKey(dt.Rows[i + span]) == groupKey)
+                        span++;
+
+                    var rowspanAttr = span > 1 ? $" rowspan=\"{span}\"" : "";
+                    var verticalAlign = span > 1 ? " vertical-align: middle;" : "";
+                    mergedCellsHtml = string.Format(
+                        @"<td{0} style=""padding: 8px 10px; border: 1px solid #e0e0e0; text-align: right;{1}"">{2:0.####}</td>
+                        <td{0} style=""padding: 8px 10px; border: 1px solid #e0e0e0; text-align: right;{1}"">{3:0.####}</td>",
+                        rowspanAttr,
+                        verticalAlign,
+                        cantFraccionada,
+                        difTolerancia
+                    );
+                }
 
                 sb.AppendFormat(@"
                     <tr style=""background-color: {0}; border-bottom: 1px solid #e0e0e0;"">
@@ -711,8 +885,7 @@ namespace jbp.business.hana
                         <td style=""padding: 8px 10px; border: 1px solid #e0e0e0;"">{4}</td>
                         <td style=""padding: 8px 10px; border: 1px solid #e0e0e0;"">{5}</td>
                         <td style=""padding: 8px 10px; border: 1px solid #e0e0e0; text-align: right;"">{6:0.####}</td>
-                        <td style=""padding: 8px 10px; border: 1px solid #e0e0e0; text-align: right;"">{7:0.####}</td>
-                        <td style=""padding: 8px 10px; border: 1px solid #e0e0e0; text-align: right;"">{8:0.####}</td>
+                        {7}
                     </tr>",
                     bgColor,
                     baseRef,
@@ -721,11 +894,8 @@ namespace jbp.business.hana
                     dscription,
                     lote,
                     quantity,
-                    cantFraccionada,
-                    difTolerancia
+                    mergedCellsHtml
                 );
-
-                rowIndex++;
             }
 
             sb.Append(@"
@@ -836,7 +1006,7 @@ namespace jbp.business.hana
                 double cantidadPesada = 0;
                 line.Lotes.ForEach(lote =>
                 {
-                    cantidadPesada += lote.Cantidad;
+                    cantidadPesada += lote.U_jb_cant_fraccionada_pesaje;
                 });
                 var cp = new CantPesadaComponenteOF
                 {
@@ -859,7 +1029,7 @@ namespace jbp.business.hana
                     var movimientos = TransferenciaStockMsg.Map(newMe, me.detalleLote.DocNumOf);
                     movimientos.ForEach(m => {
                         m.DocNumTs = ms.DocNum;
-                        SetLogMovimientoPesaje(m);
+                        SetLogMovimientoPesaje(m, "Retorno");
                     });
                 }
                 return ms;

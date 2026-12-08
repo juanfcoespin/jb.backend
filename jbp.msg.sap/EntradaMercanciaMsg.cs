@@ -104,6 +104,7 @@ namespace jbp.msg.sap
         public string ItemCode { get; set; }
         public string WarehouseCode { get; set; }
         public string AccountCode { get; set; }
+        public int BinAbsEntry { get; set; }
         public List<EntradaAjusteLoteMsg> BatchNumbers { get; set; }
 
         public EntradaAjusteLineaMsg()
