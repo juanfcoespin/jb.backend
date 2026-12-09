@@ -31,7 +31,7 @@ namespace jbp.business.hana
                 { "@1", codArticuloAFabricar ?? "" },
                 { "@2", (!string.IsNullOrEmpty(codArticuloAFabricar) && !string.IsNullOrEmpty(codInsumo)) ? codInsumo : "" }
             };
-
+            
             var bc = new BaseCore();
             var dt = bc.GetDataTableByQuery(sql, parametros);
             foreach (DataRow dr in dt.Rows) {
@@ -237,6 +237,31 @@ namespace jbp.business.hana
             return resp;
         }
 
+        private static void ValidarCampaniaActiva(int idCampania){
+            var sql = @"SELECT ESTADO FROM JB_CAMPANIA WHERE ID = ?";
+            var estado = new BaseCore().GetScalarByQuery(sql, new Dictionary<string, object> { { "@0", idCampania } });
+            if (string.Equals(estado?.Trim(), "FINALIZADO", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("No se puede modificar o eliminar una campaña que ya está finalizada.");
+        }
+
+        private static void InsertarDetalleCampania(BaseCore bc, object campaniaId, OrdenFabricacion of){
+            var sqlDetalle = @"
+                INSERT INTO JB_ORDENES_FAB_CAMP(
+                    ID_CAMPANIA, NRO_OF, ID_ST, LOTE, FECHA_INICIO, FECHA_FINALIZACION, FECHA_FABRICACION, ESTADO_OF
+                )
+                VALUES(?, ?, ?, ?, ?, ?, ?, ?)";
+            bc.ExecuteQueryTransaction(sqlDetalle, new Dictionary<string, object> {
+                { "@0", campaniaId },
+                { "@1", of.DocNum },
+                { "@2", of.IdST },
+                { "@3", string.IsNullOrWhiteSpace(of.Lote) ? (object)DBNull.Value : of.Lote.Trim() },
+                { "@4", of.FechaInicio.HasValue ? (object)of.FechaInicio.Value.Date : DBNull.Value },
+                { "@5", of.FechaFinalizacion.HasValue ? (object)of.FechaFinalizacion.Value.Date : DBNull.Value },
+                { "@6", of.FechaFabricacion.HasValue ? (object)of.FechaFabricacion.Value.Date : DBNull.Value },
+                { "@7", string.IsNullOrWhiteSpace(of.Estado) ? (object)DBNull.Value : of.Estado.Trim() }
+            });
+        }
+
         public static void crearCampania(CampaniaRequest datos)
         {
             BaseCore bc = new BaseCore();
@@ -246,12 +271,14 @@ namespace jbp.business.hana
               
                 // nueva campaña
                 var sqlCampania = @"
-                    INSERT INTO JB_CAMPANIA( NOMBRE, FECHA_DESDE, FECHA_HASTA)
-                    VALUES( ?, ?, ?)";
-                bc.ExecuteQueryTransaction( sqlCampania, new Dictionary<string, object>{
+                    INSERT INTO JB_CAMPANIA(NOMBRE, COD_ARTICULO, DESCRIPCION, FECHA_DESDE, FECHA_HASTA)
+                    VALUES(?, ?, ?, ?, ?)";
+                bc.ExecuteQueryTransaction(sqlCampania, new Dictionary<string, object>{
                         {"@0", datos.NombreCampania},
-                        {"@1", datos.FechaDesde},
-                        {"@2", datos.FechaHasta},
+                        {"@1", string.IsNullOrWhiteSpace(datos.CodArticulo) ? (object)DBNull.Value : datos.CodArticulo.Trim()},
+                        {"@2", string.IsNullOrWhiteSpace(datos.Descripcion) ? (object)DBNull.Value : datos.Descripcion.Trim()},
+                        {"@3", datos.FechaDesde},
+                        {"@4", datos.FechaHasta},
                     }
                 );
 
@@ -260,17 +287,10 @@ namespace jbp.business.hana
                 int campaniaId = bc.GetIntScalarTransaction(sqlId, null);
 
                 // Insertar detalle
-                foreach (var of in datos.OrdenesFabricacion){
-                    var sqlDetalle = @"
-                        INSERT INTO JB_ORDENES_FAB_CAMP(ID_CAMPANIA,NRO_OF, ID_ST)
-                        VALUES(?, ?, ?)";
-                    bc.ExecuteQueryTransaction( sqlDetalle, new Dictionary<string, object>{
-                            {"@0", campaniaId},
-                            {"@1", of.DocNum},
-                            {"@2", of.IdST},
-                        }
-                    );
-                }
+                if (datos.OrdenesFabricacion != null)
+                    foreach (var of in datos.OrdenesFabricacion){
+                        InsertarDetalleCampania(bc, campaniaId, of);
+                    }
 
                 bc.Commit();
             }catch{
@@ -279,7 +299,7 @@ namespace jbp.business.hana
             }
         }
 
-        public static System.Data.DataTable listaCampanias(){
+        public static DataTable listaCampanias(){
             var sql = @"
                 SELECT *
                 FROM JB_CAMPANIA
@@ -288,29 +308,68 @@ namespace jbp.business.hana
             return new BaseCore().GetDataTableByQuery(sql, null);
         }
 
-        public static System.Data.DataTable obtenerCampania(int id){
+        public static DataTable listaCampaniasActivas(){
+            var sql = @"
+                SELECT *
+                FROM JB_CAMPANIA
+                WHERE ESTADO = 'ACTIVA'
+                ORDER BY 1 DESC
+            ";
+            return new BaseCore().GetDataTableByQuery(sql, null);
+        }
+
+        public static DataTable obtenerCampania(int id){
             var sqlDetalle = @"
-                SELECT NRO_OF, ID_ST
-                FROM JB_ORDENES_FAB_CAMP
+                SELECT * FROM JB_ORDENES_FAB_CAMP
                 WHERE ID_CAMPANIA = ?
+                ORDER BY NRO_OF ASC
             ";
             return new BaseCore().GetDataTableByQuery(sqlDetalle, new Dictionary<string, object> { { "@0", id } });
         }
 
         public static void eliminarCampania(int id){
+            ValidarCampaniaActiva(id);
+
+            var sqlPesadas = @"
+                SELECT COUNT(*)
+                FROM JB_ORDENES_FAB_CAMP
+                WHERE ID_CAMPANIA = ?
+                  AND UPPER(COALESCE(ESTADO_PESAJE, '')) = 'FINALIZADO'
+            ";
+            int finalizadas = new BaseCore().GetIntScalarByQuery(sqlPesadas, new Dictionary<string, object> { { "@0", id } });
+            if (finalizadas > 0)
+                throw new InvalidOperationException("No se puede eliminar una campaña que tiene órdenes con pesaje finalizado.");
+
             var sql = @"DELETE FROM JB_CAMPANIA WHERE ID = ?";
             new BaseCore().Execute(sql, new Dictionary<string, object> { { "@0", id } });
         }
 
         public static void eliminarOfDeCampania(int nroOf, int idCampania){
+            ValidarCampaniaActiva(idCampania);
+
+            var sqlEstadoPesaje = @"
+                SELECT ESTADO_PESAJE
+                FROM JB_ORDENES_FAB_CAMP
+                WHERE NRO_OF = ? AND ID_CAMPANIA = ?
+            ";
+            var estadoPesaje = new BaseCore().GetScalarByQuery(sqlEstadoPesaje, new Dictionary<string, object> {
+                { "@0", nroOf },
+                { "@1", idCampania }
+            });
+            if (string.Equals(estadoPesaje?.Trim(), "FINALIZADO", StringComparison.OrdinalIgnoreCase)){
+                throw new InvalidOperationException("No se puede eliminar una OF cuyo pesaje ya está finalizado.");
+            }
+
             var sql = @"DELETE FROM JB_ORDENES_FAB_CAMP WHERE NRO_OF = ? AND ID_CAMPANIA = ?";
             new BaseCore().Execute(sql, new Dictionary<string, object> { { "@0", nroOf }, { "@1", idCampania } });
         }
 
         public static void actualizarCampania(int id, CampaniaUpdate datos){
-            var sql = @"UPDATE JB_CAMPANIA SET NOMBRE = ?, FECHA_DESDE = ?, FECHA_HASTA = ? WHERE ID = ?";
+            ValidarCampaniaActiva(id);
+
+            var sql = @"UPDATE JB_CAMPANIA SET DESCRIPCION = ?, FECHA_DESDE = ?, FECHA_HASTA = ? WHERE ID = ?";
             new BaseCore().Execute(sql, new Dictionary<string, object> {
-                { "@0", datos.NombreCampania },
+                { "@0", string.IsNullOrWhiteSpace(datos.Descripcion) ? (object)DBNull.Value : datos.Descripcion.Trim() },
                 { "@1", datos.FechaDesde },
                 { "@2", datos.FechaHasta },
                 { "@3", id }
@@ -318,18 +377,18 @@ namespace jbp.business.hana
         }
 
         public static void crearDetalleCampania(List<OrdenFabricacion> datos){
+            if (datos == null || datos.Count == 0) return;
+
+            foreach (var cid in datos.Select(d => d.campaniaId).Where(c => !string.IsNullOrWhiteSpace(c)).Distinct()){
+                if (int.TryParse(cid, out int idCampania))
+                    ValidarCampaniaActiva(idCampania);
+            }
+
             BaseCore bc = new BaseCore();
             try{
                 bc.BeginTransaction();
                 foreach (var of in datos){
-                    var sqlDetalle = @"
-                        INSERT INTO JB_ORDENES_FAB_CAMP(ID_CAMPANIA,NRO_OF, ID_ST)
-                        VALUES(?, ?, ?)";
-                    bc.ExecuteQueryTransaction(sqlDetalle, new Dictionary<string, object>{
-                        {"@0", of.campaniaId},
-                        {"@1", of.DocNum},
-                        {"@2", of.IdST}
-                    });
+                    InsertarDetalleCampania(bc, of.campaniaId, of);
                 }
                 bc.Commit();
             }catch{
@@ -338,50 +397,51 @@ namespace jbp.business.hana
             }
         }
 
-        public static System.Data.DataTable buscarCampania_OF(string filter)
-        {
+        public static DataTable buscarCampania_OF(string filter){
             int nroOf;
             bool isNumber = int.TryParse(filter, out nroOf);
 
             var resp = new DataTable();
 
-            if (isNumber && filter.Length > 6)
-            {
+            // buscar por OF
+            if (isNumber && filter.Length > 6){
                 var sql = @"
-                    SELECT C.*
+                    SELECT DISTINCT C.*
                     FROM JB_CAMPANIA C
                     LEFT JOIN JB_ORDENES_FAB_CAMP OC ON C.ID = OC.ID_CAMPANIA
                     WHERE OC.NRO_OF = ?
                     ORDER BY 1 DESC
                 ";
-                resp = new BaseCore().GetDataTableByQuery(sql, new Dictionary<string, object> {
+                resp = new BaseCore().GetDataTableByQuery(sql, new Dictionary<string, object> { 
                     { "@0", nroOf }
                 });
             }
-
+            // buscar por nombre o código de artículo de campaña
             if (resp.Rows.Count == 0){
-                filter = filter.ToLower();
+                var term = "%" + filter.ToLower() + "%";
                 var sqlCampania = @"
                     SELECT *
                     FROM JB_CAMPANIA
-                    WHERE lower(NOMBRE) LIKE ? 
+                    WHERE lower(NOMBRE) LIKE ?
+                       OR lower(COALESCE(COD_ARTICULO, '')) LIKE ?
                     ORDER BY 1 DESC
                 ";
-                resp = new BaseCore().GetDataTableByQuery(sqlCampania, new Dictionary<string, object> {
-                    { "@0", "%" + filter + "%" }
+                resp = new BaseCore().GetDataTableByQuery(sqlCampania, new Dictionary<string, object> { 
+                    { "@0", term },
+                    { "@1", term }
                 });
             }
             return resp;
         }
 
-        public static System.Data.DataTable buscarCampaniaPorFechas(string fechaInicio, string fechaFin){
+        public static DataTable buscarCampaniaPorFechas(string fechaInicio, string fechaFin){
             var sqlCampania = @"
                 SELECT *
                 FROM JB_CAMPANIA
-                WHERE FECHA_DESDE >= ? AND FECHA_HASTA <= ?
+                WHERE TO_DATE(FECHA_DESDE) >= TO_DATE(?) AND TO_DATE(FECHA_HASTA) <= TO_DATE(?)
                 ORDER BY 1 DESC
             ";
-            return new BaseCore().GetDataTableByQuery(sqlCampania, new Dictionary<string, object> {
+            return new BaseCore().GetDataTableByQuery(sqlCampania, new Dictionary<string, object> { 
                 { "@0", fechaInicio },
                 { "@1", fechaFin }
             });

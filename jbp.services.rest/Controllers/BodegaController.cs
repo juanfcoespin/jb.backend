@@ -37,6 +37,20 @@ namespace jbp.services.rest.Controllers
         }
 
         [HttpGet]
+        [Route("api/bodega/articulosFind/{search}")]
+        public HttpResponseMessage ArticulosFind(string search = ""){
+            try{
+                return Request.CreateResponse(HttpStatusCode.OK, BodegaBusiness.articulosFind(search));
+            }
+            catch (Exception error){
+                return Request.CreateResponse(HttpStatusCode.InternalServerError, new{
+                    message = "Ocurrió un problema al buscar los artículos",
+                    error = error.Message
+                });
+            }
+        }
+
+        [HttpGet]
         [Route("api/bodega/getSubnivelesAlmacen")]
         public List<SubNivelBodegaMsg> GetSubnivelesAlmacen()
         {

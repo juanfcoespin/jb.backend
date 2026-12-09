@@ -53,7 +53,7 @@ namespace jbp.services.rest.Controllers
         {
             return OrdenFabricacionBusiness.GetComponentesAPesarOfByDocNum(docNum);
         }
-
+        
         [HttpGet]
         [Route("api/of/getComponentesOf/{docNum}/{codInsumo}")]
         public OFMasComponentesMsg GetComponentesOfByDocNum(int docNum, string codInsumo)
@@ -65,12 +65,10 @@ namespace jbp.services.rest.Controllers
         [Route("api/of/getOrdenFab/{DocNum}")]
         public HttpResponseMessage getOrdenFab(int DocNum)
         {
-            try
-            {
+            try{
                 return Request.CreateResponse(HttpStatusCode.OK, OrdenFabricacionBusiness.getOrdenFab(DocNum));
             }
-            catch (Exception error)
-            {
+            catch (Exception error){
                 return Request.CreateResponse(HttpStatusCode.InternalServerError, new
                 {
                     message = "Ocurrió un problema al obtener la OF",
@@ -81,17 +79,13 @@ namespace jbp.services.rest.Controllers
 
         [HttpPost]
         [Route("api/of/campania/create")]
-        public HttpResponseMessage crearCampania(CampaniaRequest datos)
-        {
-            try
-            {
+        public HttpResponseMessage crearCampania(CampaniaRequest datos){
+            try{
                 OrdenFabricacionBusiness.crearCampania(datos);
-                return Request.CreateResponse(HttpStatusCode.OK, new { message = "La campaña fue creada correctamente" });
-            }
-            catch (Exception error)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, new
-                {
+                return Request.CreateResponse(HttpStatusCode.OK, new{ message = "La campaña fue creada correctamente" });
+            }   
+            catch (Exception error){
+                return Request.CreateResponse(HttpStatusCode.InternalServerError, new{
                     message = "Ocurrió un problema al crear la campaña",
                     error = error.Message
                 });
@@ -100,14 +94,11 @@ namespace jbp.services.rest.Controllers
 
         [HttpGet]
         [Route("api/of/campania/list")]
-        public HttpResponseMessage listaCampanias()
-        {
-            try
-            {
+        public HttpResponseMessage listaCampanias(){
+            try{
                 return Request.CreateResponse(HttpStatusCode.OK, OrdenFabricacionBusiness.listaCampanias());
             }
-            catch (Exception error)
-            {
+            catch (Exception error){
                 return Request.CreateResponse(HttpStatusCode.InternalServerError, new
                 {
                     message = "Ocurrió un problema al obtener la lista de campañas",
@@ -117,15 +108,26 @@ namespace jbp.services.rest.Controllers
         }
 
         [HttpGet]
+        [Route("api/of/campania/activas")]
+        public HttpResponseMessage listaCampaniasActivas(){
+            try{
+                return Request.CreateResponse(HttpStatusCode.OK, OrdenFabricacionBusiness.listaCampaniasActivas());
+            }
+            catch (Exception error){
+                return Request.CreateResponse(HttpStatusCode.InternalServerError, new{
+                    message = "Ocurrió un problema al obtener la lista de campañas activas",
+                    error = error.Message
+                });
+            }
+        }
+
+        [HttpGet]
         [Route("api/of/campania/{id}")]
-        public HttpResponseMessage obtenerCampania(int id)
-        {
-            try
-            {
+        public HttpResponseMessage obtenerCampania(int id){
+            try{
                 return Request.CreateResponse(HttpStatusCode.OK, OrdenFabricacionBusiness.obtenerCampania(id));
             }
-            catch (Exception error)
-            {
+            catch (Exception error){
                 return Request.CreateResponse(HttpStatusCode.InternalServerError, new
                 {
                     message = "Ocurrió un problema al obtener la campaña",
@@ -136,17 +138,19 @@ namespace jbp.services.rest.Controllers
 
         [HttpDelete]
         [Route("api/of/campania/{id}")]
-        public HttpResponseMessage eliminarCampania(int id)
-        {
-            try
-            {
+        public HttpResponseMessage eliminarCampania(int id){
+            try{
                 OrdenFabricacionBusiness.eliminarCampania(id);
-                return Request.CreateResponse(HttpStatusCode.OK, new { message = "La campaña fue eliminada correctamente" });
+                return Request.CreateResponse(HttpStatusCode.OK, new{ message = "La campaña fue eliminada correctamente" });
+            }   
+            catch (InvalidOperationException error){
+                return Request.CreateResponse(HttpStatusCode.Conflict, new{
+                    message = error.Message,
+                    error = ""
+                });
             }
-            catch (Exception error)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, new
-                {
+            catch (Exception error){
+                return Request.CreateResponse(HttpStatusCode.InternalServerError, new{
                     message = "Ocurrió un problema al eliminar la campaña",
                     error = error.Message
                 });
@@ -155,17 +159,19 @@ namespace jbp.services.rest.Controllers
 
         [HttpDelete]
         [Route("api/of/campania/{nroOf}/{idCampania}")]
-        public HttpResponseMessage eliminarOfDeCampania(int nroOf, int idCampania)
-        {
-            try
-            {
+        public HttpResponseMessage eliminarOfDeCampania(int nroOf, int idCampania){
+            try{
                 OrdenFabricacionBusiness.eliminarOfDeCampania(nroOf, idCampania);
-                return Request.CreateResponse(HttpStatusCode.OK, new { message = "La OF fue eliminada de la campaña correctamente" });
+                return Request.CreateResponse(HttpStatusCode.OK, new{ message = "La OF fue eliminada de la campaña correctamente" });
+            }   
+            catch (InvalidOperationException error){
+                return Request.CreateResponse(HttpStatusCode.Conflict, new{
+                    message = error.Message,
+                    error = ""
+                });
             }
-            catch (Exception error)
-            {
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, new
-                {
+            catch (Exception error){
+                return Request.CreateResponse(HttpStatusCode.InternalServerError, new{
                     message = "Ocurrió un problema al eliminar la OF de la campaña",
                     error = error.Message
                 });
@@ -177,7 +183,13 @@ namespace jbp.services.rest.Controllers
         public HttpResponseMessage actualizarCampania(int id, CampaniaUpdate datos){
             try{
                 OrdenFabricacionBusiness.actualizarCampania(id, datos);
-                return Request.CreateResponse(HttpStatusCode.OK, new { message = "La campaña fue actualizada correctamente" });
+                return Request.CreateResponse(HttpStatusCode.OK, new{ message = "La campaña fue actualizada correctamente" });
+            }   
+            catch (InvalidOperationException error){
+                return Request.CreateResponse(HttpStatusCode.Conflict, new{
+                    message = error.Message,
+                    error = ""
+                });
             }
             catch (Exception error){
                 return Request.CreateResponse(HttpStatusCode.InternalServerError, new{
@@ -189,11 +201,18 @@ namespace jbp.services.rest.Controllers
 
         [HttpPost]
         [Route("api/of/campania/detalle/create")]
-        public HttpResponseMessage crearDetalleCampania(List<OrdenFabricacion> datos){
+        public HttpResponseMessage crearDetalleCampania(List<OrdenFabricacion>  datos){
             try{
                 OrdenFabricacionBusiness.crearDetalleCampania(datos);
-                return Request.CreateResponse(HttpStatusCode.OK, new { message = "La OF fue agregada correctamente a la campaña" });
-            }catch (Exception error){
+                return Request.CreateResponse(HttpStatusCode.OK, new{ message = "La OF fue agregada correctamente a la campaña" });
+            }   
+            catch (InvalidOperationException error){
+                return Request.CreateResponse(HttpStatusCode.Conflict, new{
+                    message = error.Message,
+                    error = ""
+                });
+            }
+            catch (Exception error){
                 return Request.CreateResponse(HttpStatusCode.InternalServerError, new{
                     message = "Ocurrió un problema al agregar la OF a la campaña",
                     error = error.Message
@@ -206,7 +225,8 @@ namespace jbp.services.rest.Controllers
         public HttpResponseMessage buscarCampania_OF(string filter){
             try{
                 return Request.CreateResponse(HttpStatusCode.OK, OrdenFabricacionBusiness.buscarCampania_OF(filter));
-            }catch (Exception error){
+            }
+            catch (Exception error){
                 return Request.CreateResponse(HttpStatusCode.InternalServerError, new{
                     message = "Ocurrió un problema al buscar la campaña",
                     error = error.Message
@@ -219,15 +239,13 @@ namespace jbp.services.rest.Controllers
         public HttpResponseMessage buscarCampaniaPorFechas(string fechaInicio, string fechaFin){
             try{
                 return Request.CreateResponse(HttpStatusCode.OK, OrdenFabricacionBusiness.buscarCampaniaPorFechas(fechaInicio, fechaFin));
-            }catch (Exception error){
+            }
+            catch (Exception error){
                 return Request.CreateResponse(HttpStatusCode.InternalServerError, new{
                     message = "Ocurrió un problema al buscar la campaña",
                     error = error.Message
                 });
             }
         }
-
-
-
     }
 }

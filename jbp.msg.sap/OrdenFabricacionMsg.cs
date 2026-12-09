@@ -51,12 +51,15 @@ namespace jbp.msg.sap
 
     public class CampaniaUpdate{
         public string NombreCampania { get; set; }
+        public string Descripcion { get; set; }
         public DateTime FechaDesde { get; set; }
         public DateTime FechaHasta { get; set; }
     }
 
     public class CampaniaRequest{
         public string NombreCampania { get; set; }
+        public string CodArticulo { get; set; }
+        public string Descripcion { get; set; }
         public DateTime FechaDesde { get; set; }
         public DateTime FechaHasta { get; set; }
         public List<OrdenFabricacion> OrdenesFabricacion { get; set; }

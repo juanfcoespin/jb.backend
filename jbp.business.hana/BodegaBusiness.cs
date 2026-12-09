@@ -266,10 +266,8 @@ namespace jbp.business.hana
             
         }*/
 
-        public static object GetArticulosConStock()
-        {
-            try
-            {
+        public static object GetArticulosConStock(){
+            try{
                 var articulos = new List<object>();
                 var sql = @"
                    select
@@ -286,24 +284,36 @@ namespace jbp.business.hana
                 var bc = new BaseCore();
                 var dt = bc.GetDataTableByQuery(sql, null);
                 if (dt != null && dt.Rows.Count > 0)
-                {
-                    foreach (DataRow dr in dt.Rows)
-                    {
-                        articulos.Add(new
-                        {
+                    foreach (DataRow dr in dt.Rows){
+                        articulos.Add(new{
                             CodArticulo = dr["CodArticulo"].ToString(),
                             name = dr["Articulo"].ToString()
                         });
                     }
-                }
-                return new
-                {
+                return new{
                     Articulos = articulos
                 };
             }
             catch (Exception e) { 
                 return new {Error=e.Message};
             }
+        }
+        public static DataTable articulosFind(string search)
+        {
+            var busqueda = (search ?? "").Trim();   //en caso de q se busque por por el codigo con el lector de codigo de barras
+            var filtro = "%" + busqueda.ToLower() + "%";
+            string sql = @"SELECT
+                ""CodArticulo"",
+                ""Articulo""
+            FROM ""JbpVw_Articulos""
+            WHERE ""Fases"" = 'Granel'
+              AND ""Estado"" = 'Activo'
+              AND (LOWER(""Articulo"") LIKE ? OR ""CodArticulo"" = ?)
+            ORDER BY ""Articulo""";
+            return new BaseCore().GetDataTableByQuery(sql, new Dictionary<string, object> {
+                { "@0", filtro },
+                { "@1", busqueda }
+            });
         }
 
         public static void SetCantPesadaComponenteOF(CantPesadaComponenteOF me, bool rollBack)
@@ -528,7 +538,6 @@ namespace jbp.business.hana
                       t1.""LoteProveedor"",
                       t1.""Fabricante"",
                       to_char(t1.""FechaIngreso"", 'yyyy-mm-dd') ""FechaIngreso"",
-                      
                       to_char(t1.""FechaRetesteo"", 'yyyy-mm-dd') ""FechaRetest"",
                       t1.""Bultos"",
                       cast(t1.""Observaciones"" as nvarchar(2000)) ""Observaciones""
