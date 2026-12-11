@@ -135,7 +135,6 @@ namespace jbp.msg.sap
         public List<MovimientoTsMsg> movimientos { get; set; }
         public string ClientId { get; set; }
         public int DocNumTS { get; set; }
-        public string JournalMemo { get; set; }
 
         public TsBodegaMsg() {
             this.movimientos = new List<MovimientoTsMsg>();

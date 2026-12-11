@@ -467,7 +467,6 @@ namespace jbp.business.hana
 
                         if (lote.Cantidad > (double)loteOF.Cantidad){
                             lote.U_jb_dif_tolerancia = Math.Round((double)lote.Cantidad - (double)loteOF.Cantidad, 6); //diferencia entre lo pesado y lo requerido por el lote en la OF
-                            lote.Cantidad = (double)loteOF.Cantidad;                      //cantidad a enviar segun la OF
                         }
                     }
                 });
@@ -484,7 +483,6 @@ namespace jbp.business.hana
                     movimientos.ForEach(m => {
                         SetLogMovimientoPesaje(m, "Fraccionamiento");
                     });
-                    realizarAjuste(me, ubicacionPesaje, ms.DocNum);
                     FinalizarLogPesaje(me);
                     CheckAllInsumosPesados(me.DocNumOF); //verifica si todos los componentes fueron pesados
                 }
@@ -503,136 +501,6 @@ namespace jbp.business.hana
                 Monitor.Exit(control);
             }
             return ms;
-        }
-
-        // Desde la balanza física llega 1 artículo por transferencia (el recorrido soporta 1 o más líneas/lotes).
-        // Transfiere a PROD el excedente por tolerancia (U_jb_dif_tolerancia), ingresando primero a pesaje solo el faltante si es necesario.
-        public static void realizarAjuste(TsBalanzasMsg me, string ubicacionPesaje, int docNumTs){
-            var sql = @"
-            SELECT
-                T0.""WhsCode""                                        AS ""CodBodega"",
-                T1.""Id""                                             AS ""IdUbicacion"",
-                T0.""OnHandQty""                                      AS ""Cantidad"",
-                IFNULL(Q.""Quantity"" - IFNULL(Q.""CommitQty"", 0), 0)  AS ""CantidadLibre""
-            FROM ""OBBQ"" T0
-            INNER JOIN ""JbpVw_Ubicaciones"" T1
-                ON T1.""Id"" = T0.""BinAbs""
-            INNER JOIN ""JbpVw_Lotes"" T2
-                ON T2.""Id"" = T0.""SnBMDAbs""
-            INNER JOIN ""OBTN"" N
-                ON N.""AbsEntry"" = T0.""SnBMDAbs""
-            INNER JOIN ""OBTQ"" Q
-                ON Q.""ItemCode"" = T0.""ItemCode""
-            AND Q.""WhsCode"" = T0.""WhsCode""
-            AND Q.""SysNumber"" = N.""SysNumber""
-            WHERE
-                T2.""Lote"" = ?
-                AND T0.""ItemCode"" = ?
-                AND T1.""Ubicacion"" = ?
-            ";
-
-            var bc = new BaseCore();
-            me.Lineas.ForEach(linea =>{
-                linea.Lotes.ForEach(lote =>{
-                    try{
-                        var difTolerancia = Math.Round(lote.U_jb_dif_tolerancia, 6);
-                        // Si no hubo excedente de tolerancia, no hay nada que ajustar ni transferir en SAP
-                        if (difTolerancia <= 0)
-                            return;
-
-                        // Consultar stock físico en pesaje y disponible sin asignar en bodega para este lote
-                        var dt = bc.GetDataTableByQuery(sql, new Dictionary<string, object> {
-                            { "@0", lote.Lote },
-                            { "@1", linea.CodArticulo },
-                            { "@2", ubicacionPesaje }
-                        });
-
-                        var hayRegistro = dt != null && dt.Rows.Count > 0;
-                        // envia desde la bodega, aqui a futuro puede enviar desde MAT1 O MAT2
-                        var codBodegaDesde = hayRegistro ? dt.Rows[0]["CodBodega"].ToString() : me.CodBodegaDesde;
-                        var idUbicacionPesaje = hayRegistro ? bc.GetInt(dt.Rows[0]["IdUbicacion"]) : BodegaBusiness.GetIdUbicacionByName(ubicacionPesaje);
-                        var cantidadEnPesaje = hayRegistro ? bc.GetDouble(dt.Rows[0]["Cantidad"]) : 0;
-                        var cantidadLibre = hayRegistro ? bc.GetDouble(dt.Rows[0]["CantidadLibre"]) : 0;
-
-                        // Tope real que ya se puede transferir desde pesaje sin error 10001152 ni sacar de perchas
-                        var disponibleTransferible = Math.Max(0, Math.Min(cantidadEnPesaje, cantidadLibre));
-                        // Faltante exacto a ingresar en pesaje para completar difTolerancia
-                        var cantidadEntrada = Math.Round(difTolerancia - disponibleTransferible, 6);
-
-                        // Paso 1: Si el disponible en pesaje no cubre difTolerancia, hacer Entrada de Mercancías (OIGN) en ubicacionPesaje solo por el faltante
-                        if (cantidadEntrada > 0){
-                            var entradaMsg = new EntradaAjustePesajeMsg{
-                                Comments = docNumTs.ToString(),
-                                DocumentLines = new List<EntradaAjusteLineaMsg>{
-                                    new EntradaAjusteLineaMsg{
-                                        ItemCode = linea.CodArticulo,
-                                        WarehouseCode = codBodegaDesde,
-                                        BinAbsEntry = idUbicacionPesaje,
-                                        BatchNumbers = new List<EntradaAjusteLoteMsg>{
-                                            new EntradaAjusteLoteMsg{
-                                                BatchNumber = lote.Lote,
-                                                Quantity = cantidadEntrada
-                                            }
-                                        }
-                                    }
-                                }
-                            };
-
-                            var respEntrada = EntradaMercanciaBussiness.IngresoPorAjustePesaje(entradaMsg, me.DocNumOF);
-                            if (respEntrada == null || !string.IsNullOrEmpty(respEntrada.Error)){
-                                LogErrorCorreo(me.DocNumOF, $"Error en entrada de mercancía para ajuste del lote {lote.Lote} ({linea.CodArticulo}): {respEntrada?.Error}", "API - Transferencia Stock Balanzas");
-                                return;
-                            }
-
-                            // Temporal: log de EM de ajuste creada en ubicacionPesaje
-                            LogErrorCorreo(me.DocNumOF, $"Entrada ajuste tolerancia OF {me.DocNumOF} OK - EM DocNum: {respEntrada.DocNum}, Id: {respEntrada.Id}, Articulo: {linea.CodArticulo}, Lote: {lote.Lote}, Cant: {cantidadEntrada}, DisponiblePrevio: {disponibleTransferible}, Destino: {ubicacionPesaje}", "API - Transferencia Stock Balanzas");
-                        }
-
-                        // Paso 2: Transferir el total difTolerancia (disponible previo + entrada si hubo) desde ubicacionPesaje hacia PROD (sin ubicación destino)
-                        var tsAjuste = new TsBodegaMsg{
-                            Responsable = $"Ajuste tolerancia pesaje OF {me.DocNumOF}",
-                            CodArticulo = linea.CodArticulo,
-                            Lote = lote.Lote,
-                            JournalMemo = docNumTs > 0 ? docNumTs.ToString() : null, // DocNum de la TS de fraccionamiento padre
-                            movimientos = new List<MovimientoTsMsg>{
-                                new MovimientoTsMsg{
-                                    Cantidad = difTolerancia,
-                                    CodBodegaDesde = codBodegaDesde,
-                                    UbicacionDesde = ubicacionPesaje,
-                                    CodBodegaHasta = me.CodBodegaHasta,
-                                    UbicacionHasta = null
-                                }
-                            }
-                        };
-
-                        var respAjuste = TransferToUbicaciones(tsAjuste);
-                        if (respAjuste != null && !string.IsNullOrEmpty(respAjuste.Error))
-                            LogErrorCorreo(me.DocNumOF, $"Error al transferir ajuste de tolerancia del lote {lote.Lote} ({linea.CodArticulo}): {respAjuste.Error}", "API - Transferencia Stock Balanzas");
-                        else
-                        {
-                            if (respAjuste != null && respAjuste.DocNum > 0)
-                            {
-                                SetLogMovimientoPesaje(new MovimientoPesajeMsg
-                                {
-                                    DocNumTs = respAjuste.DocNum,
-                                    DocNumOf = me.DocNumOF,
-                                    Cantidad = difTolerancia,
-                                    CantFraccionada = difTolerancia,      
-                                    UbicacionDesde = ubicacionPesaje,
-                                    UbicacionHasta = me.CodBodegaHasta,
-                                    Lote = lote.Lote,
-                                    CodArticulo = linea.CodArticulo
-                                }, "Ajuste");
-                            }
-                            // Temporal: log de TS de ajuste creada
-                            LogErrorCorreo(me.DocNumOF, $"Ajuste tolerancia OF {me.DocNumOF} transferido OK - TS DocNum: {respAjuste?.DocNum}, Id: {respAjuste?.Id}, Articulo: {linea.CodArticulo}, Lote: {lote.Lote}, Cant: {difTolerancia}, Origen: {ubicacionPesaje}, Destino: {me.CodBodegaHasta}", "API - Transferencia Stock Balanzas");
-                        }
-                    }
-                    catch (Exception ex){
-                        LogErrorCorreo(me.DocNumOF, $"Excepción al transferir ajuste de tolerancia del lote {lote.Lote} ({linea.CodArticulo}): {ex.Message}", "API - Transferencia Stock Balanzas");
-                    }
-                });
-            });
         }
 
         private static string GetUbicacionPesajeFromIpBalanza(string ipBalanza)
@@ -693,6 +561,7 @@ namespace jbp.business.hana
             var insumosPorPesar = new BaseCore().GetIntScalarByQuery(sql, new Dictionary<string, object> { { "@0", docNumOF } });
             if (insumosPorPesar == 0) { // se fraccionaron todos los insumos?
                 SetOFPesada(docNumOF);
+                SetEstadoPesajeFinalizadoCampania(docNumOF);
                 EnviarCorreoFinalizacionPesaje(docNumOF);
             }
         }
@@ -762,7 +631,11 @@ namespace jbp.business.hana
                     WTR1.""Dscription"",
                     LP.""LOTE"" AS ""Lote"",
                     OWTQ.""ToWhsCode"" AS DESTINO,
-                    MLP.""CANTIDAD"" AS ""Quantity"",
+                    CASE
+                        WHEN IFNULL(MLP.""CANT_FRACCIONADA"", 0) > 0
+                        THEN MLP.""CANT_FRACCIONADA"" - IFNULL(MLP.""DIF_TOLERANCIA"", 0)
+                        ELSE MLP.""CANTIDAD""
+                    END AS ""Quantity"",
                     WTR1.""U_jb_cant_fraccionada_pesaje"",
                     WTR1.""U_jb_dif_tolerancia""
                 FROM ""JB_LOTES_PESAJE"" LP
@@ -930,6 +803,55 @@ namespace jbp.business.hana
             new BaseCore().Execute(sql, new Dictionary<string, object> {
                 {"@0", docNumOF }
             });
+        }
+        private static void SetEstadoPesajeFinalizadoCampania(int docNumOF)
+        {
+            var bc = new BaseCore();
+            try
+            {
+                bc.BeginTransaction();
+                //finaliza las OF ya pesadas
+                var sqlOf = @"
+                    UPDATE JB_ORDENES_FAB_CAMP
+                    SET ESTADO_PESAJE = 'FINALIZADO',
+                        FECHA_CIERRE_PESAJE = CURRENT_TIMESTAMP
+                    WHERE NRO_OF = ?
+                      AND UPPER(COALESCE(ESTADO_PESAJE, '')) <> 'FINALIZADO'
+                ";
+                bc.ExecuteQueryTransaction(sqlOf, new Dictionary<string, object> {
+                    { "@0", docNumOF }
+                });
+
+                //finaliza la campaña si todas las OF han finalizado
+                var sqlCampania = @"
+                    UPDATE JB_CAMPANIA
+                    SET ESTADO = 'FINALIZADO',
+                        INGRESA_PESAJE = FALSE,
+                        FECHA_HASTA = CURRENT_TIMESTAMP
+                    WHERE ESTADO = 'ACTIVA'
+                      AND ID IN (
+                          SELECT OC.ID_CAMPANIA
+                          FROM JB_ORDENES_FAB_CAMP OC
+                          WHERE OC.NRO_OF = ?
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM JB_ORDENES_FAB_CAMP OC2
+                          WHERE OC2.ID_CAMPANIA = JB_CAMPANIA.ID
+                            AND UPPER(COALESCE(OC2.ESTADO_PESAJE, '')) <> 'FINALIZADO'
+                      )
+                ";
+                bc.ExecuteQueryTransaction(sqlCampania, new Dictionary<string, object> {
+                    { "@0", docNumOF }
+                });
+
+                bc.Commit();
+            }
+            catch
+            {
+                bc.Rollback();
+                throw;
+            }
         }
         private static TsFromPickingME Map(TsBalanzasMsg me, string ubicacionPesaje)
         {

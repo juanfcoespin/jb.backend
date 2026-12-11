@@ -32,5 +32,11 @@ namespace jbp.services.rest.Controllers
         {
             return SolicitudTransferenciaBusiness.GetComponetesConLotesById(Convert.ToInt32(id));
         }
+
+        [HttpGet]
+        [Route("api/st/GetComponetesConLotesByCampania/{idCampania}")]
+        public List<ST_ComponentesCampaniaMsg> GetComponetesConLotesByCampania(int idCampania){
+            return SolicitudTransferenciaBusiness.GetComponetesConLotesByCampania(idCampania);
+        }
     }
 }

@@ -27,23 +27,5 @@ namespace jbp.services.rest.Controllers
              var ms = EntradaMercanciaBussiness.Ingresar(me, true);
             return ms;
         }
-
-        [HttpGet]
-        [Route("api/EntradaMercancia/AjustePesaje")]
-        public HttpResponseMessage EntradaMercanciaAjustePesaje(){
-            try{
-                var resp = EntradaMercanciaBussiness.EntradaMercanciaAjustePesaje();
-                return Request.CreateResponse(HttpStatusCode.OK, new { 
-                    message = "Se realizo el ajuste de las ordenes de fabricacion luego de pesaje",
-                    resp});
-            }
-            catch (Exception error){
-                return Request.CreateResponse(HttpStatusCode.InternalServerError, new
-                {
-                    message = "Ocurrió un problema al realizar el ajuste",
-                    error = error.Message
-                });
-            }
-        }
     }
 }

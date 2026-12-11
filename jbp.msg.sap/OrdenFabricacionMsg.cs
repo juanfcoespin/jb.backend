@@ -56,6 +56,10 @@ namespace jbp.msg.sap
         public DateTime FechaHasta { get; set; }
     }
 
+    public class CampaniaIngresaPesajeUpdate{
+        public bool IngresaPesaje { get; set; }
+    }
+
     public class CampaniaRequest{
         public string NombreCampania { get; set; }
         public string CodArticulo { get; set; }

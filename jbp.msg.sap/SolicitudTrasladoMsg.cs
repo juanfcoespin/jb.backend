@@ -61,6 +61,19 @@ namespace jbp.msg.sap
         public decimal CantidadReservada { get; set; }
         public bool RequierePicking { get; set; }
     }
+    public class ST_ComponentesCampaniaMsg
+    {
+        public string CodArticulo { get; set; }
+        public string Articulo { get; set; }
+        public decimal Cantidad { get; set; }
+        public string UnidadMedida { get; set; }
+        public string Lote { get; set; }
+        public List<UbicacionLoteMsg> Ubicaciones { get; set; }
+        public string BodegaDestino { get; set; }
+        public string BodegaOrigen { get; set; }
+        public decimal CantidadReservada { get; set; }
+        public bool RequierePicking { get; set; }
+    }
     public class ST_ComponentesDetalleMsg: ST_ComponentesMsg
     {
         public string Lote { get; set; }

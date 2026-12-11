@@ -297,24 +297,118 @@ namespace jbp.business.hana
             return ms;
         }
 
-        private static bool SeRequirePickingDelComponente(ST_ComponentesMsg componente, int idST){
-            if (componente == null) return true;
+        public static List<ST_ComponentesCampaniaMsg> GetComponetesConLotesByCampania(int idCampania)
+        {
+            const decimal factorTolerancia = 1.06m;         //se definio una tolerancia del 6% 
+            var ms = new List<ST_ComponentesCampaniaMsg>();
+            var sql = @"
+                SELECT
+                    w1.""ItemCode"" AS ""CodArticulo"",
+                    w1.""Dscription"" AS ""Articulo"",
+                    l.""Lote"",
+                    SUM(l.""Cantidad"") AS ""Cantidad"",
+                    itm.""InvntryUom"" AS ""UnidadMedida"",
+                    l.""IdLote"",
+                    w1.""FromWhsCod"" AS ""BodegaOrigen"",
+                    w1.""WhsCode"" AS ""BodegaDestino""
+                FROM (
+                    SELECT DISTINCT ""ID_ST""
+                    FROM ""JB_ORDENES_FAB_CAMP""
+                    WHERE ""ID_CAMPANIA"" = ?
+                ) oc
+                INNER JOIN ""OWTQ"" w0
+                    ON w0.""DocEntry"" = oc.""ID_ST""
+                    AND w0.""DocStatus"" = 'O'
+                INNER JOIN ""WTQ1"" w1
+                    ON w1.""DocEntry"" = w0.""DocEntry""
+                    AND w1.""LineStatus"" = 'O'
+                INNER JOIN ""OITM"" itm
+                    ON itm.""ItemCode"" = w1.""ItemCode""
+                INNER JOIN ""JbpFn_OperacionesLote""(NULL, 1250000001, NULL, NULL, 'Asignada') l
+                    ON l.""IdDocBase"" = w1.""DocEntry""
+                    AND l.""NumLineaDocBase"" = w1.""LineNum""
+                    AND l.""CodArticulo"" = w1.""ItemCode""
+                    AND l.""Cantidad"" > 0
+                GROUP BY
+                    w1.""ItemCode"",
+                    w1.""Dscription"",
+                    l.""Lote"",
+                    itm.""InvntryUom"",
+                    l.""IdLote"",
+                    w1.""FromWhsCod"",
+                    w1.""WhsCode""
+                ORDER BY w1.""ItemCode"", l.""Lote""
+            ";
+            var bc = new BaseCore();
+            var dt = bc.GetDataTableByQuery(sql, new Dictionary<string, object> {
+                {"@0", idCampania }
+            });
+            if (dt != null && dt.Rows.Count > 0)
+            {
+                foreach (DataRow dr in dt.Rows)
+                {
+                    var bodegaOrigen = dr["BodegaOrigen"].ToString();
+                    var ubicaciones = GetUbicacionesPorLote(bc.GetInt(dr["IdLote"]), bodegaOrigen);
+                    var cantidadTotalRequerida = bc.GetDecimal(dr["Cantidad"], 4);
+                    var cantidadEnPesaje = ubicaciones?
+                        .Where(u => !string.IsNullOrEmpty(u.Ubicacion) && u.Ubicacion.ToLower().Contains("psj"))
+                        .Sum(u => u.Cantidad) ?? 0m;
+                    var cantidadFaltante = Math.Max(0m, cantidadTotalRequerida - cantidadEnPesaje);
+                    var cantidadConTolerancia = Math.Round(cantidadFaltante * factorTolerancia, 4);
 
-            // Cantidad actual del lote en ubicaciones de pesaje (PSJ) - suma todo los lotes del componente para asegurarse de q haya suficiente
-            var cantidadEnPesaje = componente.Ubicaciones?
+                    var componente = new ST_ComponentesCampaniaMsg
+                    {
+                        CodArticulo = dr["CodArticulo"].ToString(),
+                        Articulo = dr["Articulo"].ToString(),
+                        Lote = dr["Lote"].ToString(),
+                        Cantidad = cantidadConTolerancia,
+                        CantidadReservada = cantidadConTolerancia,
+                        UnidadMedida = dr["UnidadMedida"].ToString(),
+                        BodegaOrigen = bodegaOrigen,
+                        BodegaDestino = dr["BodegaDestino"].ToString(),
+                        Ubicaciones = ubicaciones,
+                        RequierePicking = SeRequirePickingDelComponente(ubicaciones, cantidadTotalRequerida, cantidadTotalRequerida)
+                    };
+
+                    // solo agregar si requiere picking y tiene ubicaciones con cantidad
+                    if (componente.RequierePicking && componente.Ubicaciones != null && componente.Ubicaciones.Any(u => u.Cantidad > 0))
+                        ms.Add(componente);
+                }
+            }
+            return ms;
+        }
+
+        private static bool SeRequirePickingDelComponente(ST_ComponentesMsg componente, int idST)
+        {
+            if (componente == null) return true;
+            return SeRequirePickingDelComponente(componente.Ubicaciones, componente.CantidadReservada, componente.Cantidad);
+        }
+
+        private static bool SeRequirePickingDelComponente(List<UbicacionLoteMsg> ubicaciones, decimal cantidadReservada, decimal cantidad)
+        {
+            // Cantidad actual del lote en ubicaciones de pesaje (PSJ)
+            var cantidadEnPesaje = ubicaciones?
                 .Where(u => !string.IsNullOrEmpty(u.Ubicacion) && u.Ubicacion.ToLower().Contains("psj"))
                 .Sum(u => u.Cantidad) ?? 0m;
 
-            // Cantidad que requiere la OF para este lote
-            var cantidadRequerida = componente.CantidadReservada > 0
-                ? componente.CantidadReservada
-                : componente.Cantidad;
+            // Stock disponible en perchas (ubicaciones distintas a PSJ)
+            var cantidadEnPerchas = ubicaciones?
+                .Where(u => !string.IsNullOrEmpty(u.Ubicacion) && !u.Ubicacion.ToLower().Contains("psj"))
+                .Sum(u => u.Cantidad) ?? 0m;
 
-            // Si en pesaje no alcanza para cubrir lo que requiere la OF, sí requiere picking
+            if (cantidadEnPerchas <= 0)
+                return false;
+
+            // Cantidad que requiere la OF/campaña para este lote
+            var cantidadRequerida = cantidadReservada > 0
+                ? cantidadReservada
+                : cantidad;
+
+            // Si en pesaje no alcanza para cubrir lo requerido, sí requiere picking
             if (cantidadEnPesaje < cantidadRequerida)
                 return true;
 
-            // Ya existe cantidad suficiente en pesaje para cubrir lo requerido por la OF
+            // Ya existe cantidad suficiente en pesaje para cubrir lo requerido
             return false;
         }
 

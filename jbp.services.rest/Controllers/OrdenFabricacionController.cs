@@ -83,7 +83,13 @@ namespace jbp.services.rest.Controllers
             try{
                 OrdenFabricacionBusiness.crearCampania(datos);
                 return Request.CreateResponse(HttpStatusCode.OK, new{ message = "La campaña fue creada correctamente" });
-            }   
+            }
+            catch (InvalidOperationException error){
+                return Request.CreateResponse(HttpStatusCode.Conflict, new{
+                    message = error.Message,
+                    error = ""
+                });
+            }
             catch (Exception error){
                 return Request.CreateResponse(HttpStatusCode.InternalServerError, new{
                     message = "Ocurrió un problema al crear la campaña",
@@ -131,6 +137,33 @@ namespace jbp.services.rest.Controllers
                 return Request.CreateResponse(HttpStatusCode.InternalServerError, new
                 {
                     message = "Ocurrió un problema al obtener la campaña",
+                    error = error.Message
+                });
+            }
+        }
+
+        [HttpPut]
+        [Route("api/of/campania/{id}/ingresa-pesaje")]
+        public HttpResponseMessage actualizarIngresaPesajeCampania(int id, [FromBody] CampaniaIngresaPesajeUpdate datos){
+            try{
+                if (datos == null)
+                    return Request.CreateResponse(HttpStatusCode.BadRequest, new{
+                        message = "Debe enviar el campo IngresaPesaje.",
+                        error = ""
+                    });
+
+                OrdenFabricacionBusiness.actualizarIngresaPesajeCampania(id, datos.IngresaPesaje);
+                return Request.CreateResponse(HttpStatusCode.OK, new{ message = "Se actualizó el estado de la campaña correctamente" });
+            }
+            catch (InvalidOperationException error){
+                return Request.CreateResponse(HttpStatusCode.Conflict, new{
+                    message = error.Message,
+                    error = ""
+                });
+            }
+            catch (Exception error){
+                return Request.CreateResponse(HttpStatusCode.InternalServerError, new{
+                    message = "Ocurrió un problema al actualizar el estado de ingreso a pesaje de la campaña",
                     error = error.Message
                 });
             }

@@ -36,8 +36,6 @@ namespace jbp.core.sapDiApi
             stockTransfer.DocDate = DateTime.Now;
             stockTransfer.PriceList = -2; //Último precio determinado
             stockTransfer.Comments = me.Responsable;
-            if (!string.IsNullOrWhiteSpace(me.JournalMemo))
-                stockTransfer.JournalMemo = me.JournalMemo;
 
             //? registro de cantidad de bultos transferidos solo para lotes de producto terminado
             if (!string.IsNullOrWhiteSpace(me.Lote) && me.Lote.Trim().ToUpper().StartsWith("H"))
