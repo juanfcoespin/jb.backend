@@ -189,8 +189,8 @@ namespace jbp.business.hana
 
             }
             var sql = @"
-                insert into JB_MOVIMIENTOS_LOTE_PESAJE(ID_LOTE_PESAJE, DOC_NUM_TS, CANTIDAD, UBICACION_DESDE, UBICACION_HASTA, TIPO_TRANSFERENCIA, DIF_TOLERANCIA, CANT_FRACCIONADA)
-                values(?, ?, ?, ?, ?, ?, ?, ?)
+                insert into JB_MOVIMIENTOS_LOTE_PESAJE(ID_LOTE_PESAJE, DOC_NUM_TS, CANTIDAD, UBICACION_DESDE, UBICACION_HASTA, TIPO_TRANSFERENCIA)
+                values(?, ?, ?, ?, ?, ?)
             ";
             new BaseCore().Execute(sql, new Dictionary<string, object> {
                 {"@0", me.IdLotePesaje },
@@ -198,9 +198,7 @@ namespace jbp.business.hana
                 {"@2", me.Cantidad.ToString().Replace(',','.') },
                 {"@3", me.UbicacionDesde },
                 {"@4", me.UbicacionHasta },
-                {"@5", (object)TIPO_TRANSFERENCIA ?? DBNull.Value },
-                {"@6", Math.Round(me.DifTolerancia, 6).ToString("0.######", System.Globalization.CultureInfo.InvariantCulture) },
-                {"@7", Math.Round(me.CantFraccionada, 6).ToString("0.######", System.Globalization.CultureInfo.InvariantCulture) }
+                {"@5", (object)TIPO_TRANSFERENCIA ?? DBNull.Value }
             });
         }
         public class IdStYCant
@@ -448,8 +446,6 @@ namespace jbp.business.hana
                 if (!ConectarASAP(numIntentosConexion, out errorConexion))
                     throw new Exception("Ha sido imposible conectar sap despues de " + numIntentosConexion + ". Detalle: " + errorConexion);
                 
-                // Si la cantidad pesada en la balanza para un lote es mayor a la requerida para ESE lote en la OF
-                // colocar la cantidad requerida del lote (porq las balanzas pueden mandar un valor + o - por tolerancia)
                 if (me.Lineas == null || me.Lineas.Count == 0)
                     throw new Exception($"No se han enviado componentes a transferir para la OF {me.DocNumOF}.");
 
@@ -460,14 +456,9 @@ namespace jbp.business.hana
 
                     var compOF = compOFMsg.Componentes[0];
                     foreach (var lote in line.Lotes){
-                        lote.U_jb_cant_fraccionada_pesaje = (double)lote.Cantidad;      //catidad pesada en la balanza
                         var loteOF = compOF.CantidadesPorLote.FirstOrDefault(l => l.Lote == lote.Lote);
                         if (loteOF == null)
                             throw new Exception($"El lote {lote.Lote} del componente {line.CodArticulo} no se encuentra reservado o disponible en pesaje para la OF {me.DocNumOF}.");
-
-                        if (lote.Cantidad > (double)loteOF.Cantidad){
-                            lote.U_jb_dif_tolerancia = Math.Round((double)lote.Cantidad - (double)loteOF.Cantidad, 6); //diferencia entre lo pesado y lo requerido por el lote en la OF
-                        }
                     }
                 });
 
@@ -631,13 +622,7 @@ namespace jbp.business.hana
                     WTR1.""Dscription"",
                     LP.""LOTE"" AS ""Lote"",
                     OWTQ.""ToWhsCode"" AS DESTINO,
-                    CASE
-                        WHEN IFNULL(MLP.""CANT_FRACCIONADA"", 0) > 0
-                        THEN MLP.""CANT_FRACCIONADA"" - IFNULL(MLP.""DIF_TOLERANCIA"", 0)
-                        ELSE MLP.""CANTIDAD""
-                    END AS ""Quantity"",
-                    WTR1.""U_jb_cant_fraccionada_pesaje"",
-                    WTR1.""U_jb_dif_tolerancia""
+                    MLP.""CANTIDAD"" AS ""Quantity""
                 FROM ""JB_LOTES_PESAJE"" LP
                 INNER JOIN ""JB_MOVIMIENTOS_LOTE_PESAJE"" MLP
                     ON MLP.""ID_LOTE_PESAJE"" = LP.""ID""
@@ -693,23 +678,10 @@ namespace jbp.business.hana
                         <th style=""padding: 9px 10px; border: 1px solid #dcdcdc;"">Código</th>
                         <th style=""padding: 9px 10px; border: 1px solid #dcdcdc;"">Descripción</th>
                         <th style=""padding: 9px 10px; border: 1px solid #dcdcdc;"">Lote</th>
-                        <th style=""padding: 9px 10px; border: 1px solid #dcdcdc; text-align: right;"">Cant. Requerida</th>
                         <th style=""padding: 9px 10px; border: 1px solid #dcdcdc; text-align: right;"">Cant. Fraccionada</th>
-                        <th style=""padding: 9px 10px; border: 1px solid #dcdcdc; text-align: right;"">Dif. Tolerancia</th>
                     </tr>
                 </thead>
                 <tbody>");
-
-            Func<DataRow, string> getGroupKey = row =>
-            {
-                if (dt.Columns.Contains("DocEntry") && dt.Columns.Contains("LineNum"))
-                    return $"{row["DocEntry"]}|{row["LineNum"]}";
-
-                return $"{row["BaseRef"]}|{row["BaseLine"]}|{row["ItemCode"]}";
-            };
-
-            var groupIndex = 0;
-            string prevGroupKey = null;
 
             for (int i = 0; i < dt.Rows.Count; i++)
             {
@@ -720,35 +692,8 @@ namespace jbp.business.hana
                 var dscription = dr["Dscription"] != null ? dr["Dscription"].ToString() : "";
                 var lote = dr.Table.Columns.Contains("Lote") && dr["Lote"] != null ? dr["Lote"].ToString() : "";
                 var quantity = bc.GetDouble(dr["Quantity"]);
-                var cantFraccionada = bc.GetDouble(dr["U_jb_cant_fraccionada_pesaje"]);
-                var difTolerancia = bc.GetDouble(dr["U_jb_dif_tolerancia"]);
 
-                var groupKey = getGroupKey(dr);
-                var isGroupStart = i == 0 || groupKey != prevGroupKey;
-                if (isGroupStart && i > 0)
-                    groupIndex++;
-                prevGroupKey = groupKey;
-
-                var bgColor = groupIndex % 2 == 0 ? "#ffffff" : "#f9f9f9";
-
-                var mergedCellsHtml = string.Empty;
-                if (isGroupStart)
-                {
-                    int span = 1;
-                    while (i + span < dt.Rows.Count && getGroupKey(dt.Rows[i + span]) == groupKey)
-                        span++;
-
-                    var rowspanAttr = span > 1 ? $" rowspan=\"{span}\"" : "";
-                    var verticalAlign = span > 1 ? " vertical-align: middle;" : "";
-                    mergedCellsHtml = string.Format(
-                        @"<td{0} style=""padding: 8px 10px; border: 1px solid #e0e0e0; text-align: right;{1}"">{2:0.####}</td>
-                        <td{0} style=""padding: 8px 10px; border: 1px solid #e0e0e0; text-align: right;{1}"">{3:0.####}</td>",
-                        rowspanAttr,
-                        verticalAlign,
-                        cantFraccionada,
-                        difTolerancia
-                    );
-                }
+                var bgColor = i % 2 == 0 ? "#ffffff" : "#f9f9f9";
 
                 sb.AppendFormat(@"
                     <tr style=""background-color: {0}; border-bottom: 1px solid #e0e0e0;"">
@@ -758,7 +703,6 @@ namespace jbp.business.hana
                         <td style=""padding: 8px 10px; border: 1px solid #e0e0e0;"">{4}</td>
                         <td style=""padding: 8px 10px; border: 1px solid #e0e0e0;"">{5}</td>
                         <td style=""padding: 8px 10px; border: 1px solid #e0e0e0; text-align: right;"">{6:0.####}</td>
-                        {7}
                     </tr>",
                     bgColor,
                     baseRef,
@@ -766,8 +710,7 @@ namespace jbp.business.hana
                     itemCode,
                     dscription,
                     lote,
-                    quantity,
-                    mergedCellsHtml
+                    quantity
                 );
             }
 
@@ -872,8 +815,6 @@ namespace jbp.business.hana
                         Ubicacion=ubicacionPesaje,
                         IdUbicacion = BodegaBusiness.GetIdUbicacionByName(ubicacionPesaje),
                         Cantidad = lote.Cantidad,
-                        U_jb_dif_tolerancia = lote.U_jb_dif_tolerancia,
-                        U_jb_cant_fraccionada_pesaje = lote.U_jb_cant_fraccionada_pesaje,
                     });
                     lotes.Add(new LoteComponenteMsg
                     {
@@ -928,7 +869,7 @@ namespace jbp.business.hana
                 double cantidadPesada = 0;
                 line.Lotes.ForEach(lote =>
                 {
-                    cantidadPesada += lote.U_jb_cant_fraccionada_pesaje;
+                    cantidadPesada += lote.Cantidad;
                 });
                 var cp = new CantPesadaComponenteOF
                 {

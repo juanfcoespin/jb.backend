@@ -215,8 +215,6 @@ namespace jbp.msg.sap
     {
         public double Cantidad { get; set; }
         public string Lote { get; set; }
-        public double U_jb_cant_fraccionada_pesaje { get; set; }
-        public double U_jb_dif_tolerancia { get; set; }
     }
 
     public class SubNivelBodegaMsg
