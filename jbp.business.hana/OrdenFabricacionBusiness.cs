@@ -14,7 +14,23 @@ namespace jbp.business.hana
     {
         public static List<OrdenFabricacionLiberadaPesajeMsg> GetOfLiberadasPesaje(string codArticuloAFabricar = null, string codInsumo = null){
             var ms = new List<OrdenFabricacionLiberadaPesajeMsg>();
-            bool filtrarPorCampaniaEnPesaje = !string.IsNullOrWhiteSpace(codArticuloAFabricar) && !string.IsNullOrWhiteSpace(codInsumo);
+            var bc = new BaseCore();
+            bool tieneDosParametros = !string.IsNullOrWhiteSpace(codArticuloAFabricar) && !string.IsNullOrWhiteSpace(codInsumo);
+            bool filtrarPorCampaniaEnPesaje = false;
+
+            //verifica si es campaña
+            if (tieneDosParametros){
+                var sqlEsCampania = @"
+                    SELECT COUNT(*)
+                    FROM JB_CAMPANIA
+                    WHERE COD_ARTICULO = ?
+                      AND (ESTADO = 'ACTIVA' OR INGRESA_PESAJE = TRUE)
+                ";
+                filtrarPorCampaniaEnPesaje = bc.GetIntScalarByQuery(sqlEsCampania, new Dictionary<string, object> {
+                    { "@0", codArticuloAFabricar.Trim() }
+                }) > 0;
+            }
+
             var sql = filtrarPorCampaniaEnPesaje
                 ? @"
                     select distinct
@@ -48,10 +64,9 @@ namespace jbp.business.hana
             var parametros = new Dictionary<string, object> {
                 { "@0", 0 },    //0 cuando no es necesario pasar el parametro
                 { "@1", codArticuloAFabricar ?? "" },
-                { "@2", filtrarPorCampaniaEnPesaje ? codInsumo : "" }
+                { "@2", tieneDosParametros ? codInsumo : "" }
             };
             
-            var bc = new BaseCore();
             var dt = bc.GetDataTableByQuery(sql, parametros);
             foreach (DataRow dr in dt.Rows) {
                 ms.Add(new OrdenFabricacionLiberadaPesajeMsg() { 
@@ -226,7 +241,7 @@ namespace jbp.business.hana
         public static object getOrdenFab(int DocNum)
         {
             var sql = string.Format(@"
-                select
+                select top 1
                 t1.""Id"" ""IdST"",
 	            t0.""Id"",
 	            t0.""DocNum"",
@@ -244,6 +259,8 @@ namespace jbp.business.hana
                  ""JbpVw_OrdenFabricacion"" t0
                  inner join ""JbpVw_SolicitudTraslado"" t1 on t1.""DocNumOrdenFabricacion""=t0.""DocNum""
                 where t0.""DocNum"" = ?
+                  and t1.""DocStatus"" = 'O'
+                order by t1.""Id"" desc
             ");
             var resp = new BaseCore().GetDataTableByQuery(sql, new Dictionary<string, object> {
                     {"@0" , DocNum }
